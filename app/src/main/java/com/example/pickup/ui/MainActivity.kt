@@ -84,8 +84,6 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val settings = com.example.pickup.data.AppSettings.get(this)
-        // 记录当前开机 elapsedRealtime，供自启动检测比对
-        com.example.pickup.capture.ListenerHealth.markBootMoment(this)
         applyThemeMode(settings.themeMode)
         themeModeState.intValue = settings.themeMode
         configureEdgeToEdge(window, this, settings.themeMode)

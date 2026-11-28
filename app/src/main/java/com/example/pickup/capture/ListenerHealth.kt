@@ -57,12 +57,14 @@ object ListenerHealth {
     }.getOrDefault(false)
 
     /**
-     * 自启动权限检测。
-     * 原生 Android 无公开 API，国产 ROM 各家实现不同，因此综合多种方式探测：
-     *  1. 应用被强制停止 → DISABLED（强制停止状态下任何方式都不会被拉起）
-     *  2. MIUI 安全中心的 auto_start 设置位
-     *  3. AppSettings 中记录的 bootSelfStartAt：开机后首次进入应用时写入，下次开机仍有值说明自启动成功
-     *  4. 其余 ROM 一律返回 UNKNOWN，引导用户手动确认
+     * 自启动权限检测。原生 Android 没有公开 API，国产 ROM 各家实现不同，
+     * 因此只使用确定性的探测信号：
+     *  1. 应用被强制停止 → DISABLED（可靠，任何方式都不会被拉起）
+     *  2. MIUI 安全中心 Settings.Secure 的 auto_start 位 → ENABLED
+     *  3. 其他 ROM 一律 UNKNOWN（不做不可靠推断，避免误导）
+     *
+     * 历史上曾尝试用 elapsedRealtime 差值推断是否重启过，但该逻辑在同一开机
+     * 周期内两次打开应用且间隔 > 60s 时会误判为 ENABLED，已废弃。
      */
     fun checkAutoStart(context: Context): AutoStart {
         // 1. 强制停止检测
@@ -83,24 +85,7 @@ object ListenerHealth {
             if (value > 0) return AutoStart.ENABLED
         }
 
-        // 3. 开机自启动历史成功标记：bootTs 为 SystemProperties 模拟，用 elapsedRealtime 差值
-        val settings = AppSettings.get(context)
-        val bootElapsed = SystemClock.elapsedRealtime()
-        val savedBoot = settings.bootElapsedAt
-        if (savedBoot > 0L && bootElapsed - savedBoot > 60_000L) {
-            // 差值超过 60s 表示发生过重启，且本次能读到 savedBoot → 自启动成功
-            return AutoStart.ENABLED
-        }
-
         return AutoStart.UNKNOWN
-    }
-
-    /**
-     * 记录开机基准 elapsedRealtime，供下次开机后 checkAutoStart 比对。
-     * 在 Application.onCreate 或任何 Activity 的首帧调用一次即可。
-     */
-    fun markBootMoment(context: Context) {
-        AppSettings.get(context).bootElapsedAt = SystemClock.elapsedRealtime()
     }
 
     /** 跳转厂商自启动设置页，找不到时落到应用详情页 */
