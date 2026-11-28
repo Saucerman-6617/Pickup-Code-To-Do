@@ -220,4 +220,37 @@ class PickupParserTest {
         assertEquals(PickupItem.STATUS_TAKEN, merged.status)
         assertEquals("中通", merged.courier)
     }
+
+    @Test
+    fun t21_smsThenShoppingAppNotDuplicated() {
+        val smsText = NotificationText(
+            "【驿小哥】您好，您的圆通快递6729已到枫林西路中联重科智慧产业城公寓楼，可凭4-5-4-6729到店中联公寓店提取。",
+            postTime = 1_764_000_000_000L
+        )
+        val smsParsed = PickupParser.parse(smsText)!!
+        assertEquals("4-5-4-6729", smsParsed.code)
+        assertEquals("圆通", smsParsed.courier)
+        val existing = PickupItem(
+            id = 9L,
+            code = smsParsed.code,
+            station = smsParsed.station,
+            cabinet = smsParsed.cabinet,
+            trackingTail = smsParsed.trackingTail,
+            courier = smsParsed.courier,
+            sourcePkg = "com.android.mms",
+            receivedAt = smsText.postTime,
+            status = PickupItem.STATUS_PENDING,
+            confidence = smsParsed.confidence,
+            dedupeKey = "k",
+            rawHash = "h"
+        )
+        // 购物 App 通知同码但信息更少：不合并、不生成新记录
+        val shopText = NotificationText(
+            "您的商品已存放至驿加易代收点，请凭取件码（4-5-4-6729）及时取件，今日共1个快递待取。",
+            postTime = smsText.postTime + 60_000L
+        )
+        val shopParsed = PickupParser.parse(shopText)!!
+        assertEquals("4-5-4-6729", shopParsed.code)
+        assertNull(PickupRepository.mergeIfRicher(existing, shopParsed, shopText))
+    }
 }

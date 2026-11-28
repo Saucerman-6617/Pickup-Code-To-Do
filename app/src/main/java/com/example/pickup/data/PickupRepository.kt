@@ -73,26 +73,50 @@ object PickupRepository {
         parsed: ParseResult,
         text: NotificationText,
         zone: ZoneId = ZoneId.systemDefault()
+    ): PickupItem? = mergeFieldsIfRicher(
+        existing = existing,
+        code = parsed.code,
+        station = parsed.station,
+        cabinet = parsed.cabinet,
+        tail = parsed.trackingTail,
+        courier = parsed.courier,
+        sourcePkg = text.pkg,
+        confidence = parsed.confidence,
+        rawHash = Hash.sha256(text.merged.trim()),
+        zone = zone
+    )
+
+    private fun mergeFieldsIfRicher(
+        existing: PickupItem,
+        code: String,
+        station: String,
+        cabinet: String?,
+        tail: String?,
+        courier: String?,
+        sourcePkg: String,
+        confidence: Float,
+        rawHash: String,
+        zone: ZoneId = ZoneId.systemDefault()
     ): PickupItem? {
-        val station = if (parsed.station != PickupParser.UNKNOWN_STATION) parsed.station else existing.station
-        val cabinet = parsed.cabinet ?: existing.cabinet
-        val tail = parsed.trackingTail ?: existing.trackingTail
-        val courier = parsed.courier ?: existing.courier
-        if (completeness(courier, cabinet, tail, station) <=
+        val newStation = if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) station else existing.station
+        val newCabinet = cabinet?.takeIf { it.isNotBlank() } ?: existing.cabinet
+        val newTail = tail?.takeIf { it.isNotBlank() } ?: existing.trackingTail
+        val newCourier = courier?.takeIf { it.isNotBlank() } ?: existing.courier
+        if (completeness(newCourier, newCabinet, newTail, newStation) <=
             completeness(existing.courier, existing.cabinet, existing.trackingTail, existing.station)
         ) {
             return null
         }
         return existing.copy(
-            code = parsed.code,
-            station = station,
-            cabinet = cabinet,
-            trackingTail = tail,
-            courier = courier,
-            sourcePkg = text.pkg.ifBlank { existing.sourcePkg },
-            confidence = maxOf(existing.confidence, parsed.confidence),
-            dedupeKey = dedupeKey(parsed.code, station, tail, existing.receivedAt, zone),
-            rawHash = Hash.sha256(text.merged.trim())
+            code = code,
+            station = newStation,
+            cabinet = newCabinet,
+            trackingTail = newTail,
+            courier = newCourier,
+            sourcePkg = sourcePkg.ifBlank { existing.sourcePkg },
+            confidence = maxOf(existing.confidence, confidence),
+            dedupeKey = dedupeKey(code, newStation, newTail, existing.receivedAt, zone),
+            rawHash = rawHash
         )
     }
 
@@ -106,7 +130,7 @@ object PickupRepository {
     private fun startOfDay(at: Long, zone: ZoneId): Long =
         Instant.ofEpochMilli(at).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
 
-    /** 手动新增，返回 false 表示重复 */
+    /** 手动新增（含粘贴/分享导入），返回 false 表示同码已存在且无新增信息 */
     suspend fun addManual(
         context: Context,
         code: String,
@@ -116,20 +140,48 @@ object PickupRepository {
         courier: String?
     ): Boolean {
         val now = System.currentTimeMillis()
+        val dao = dao(context)
+        val zone = ZoneId.systemDefault()
+        val trimmedCode = code.trim()
+        val trimmedStation = station.trim()
+        val trimmedCabinet = cabinet?.trim()?.ifBlank { null }
+        val trimmedTail = tail?.trim()?.ifBlank { null }
+        val trimmedCourier = courier?.trim()?.ifBlank { null }
+        // 入库前校验：同一天内相同取件码只保留一条
+        val from = startOfDay(now, zone)
+        val to = from + TimeUnit.DAYS.toMillis(1) - 1
+        val existing = dao.findByCodeWithin(trimmedCode, from, to)
+        if (existing.isNotEmpty()) {
+            val merged = mergeFieldsIfRicher(
+                existing = existing.first(),
+                code = trimmedCode,
+                station = trimmedStation,
+                cabinet = trimmedCabinet,
+                tail = trimmedTail,
+                courier = trimmedCourier,
+                sourcePkg = "manual",
+                confidence = 1f,
+                rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+                zone = zone
+            ) ?: return false
+            dao.update(merged)
+            WidgetRefresher.refresh(context)
+            return true
+        }
         val item = PickupItem(
-            code = code.trim(),
-            station = station.trim(),
-            cabinet = cabinet?.trim()?.ifBlank { null },
-            trackingTail = tail?.trim()?.ifBlank { null },
-            courier = courier?.trim()?.ifBlank { null },
+            code = trimmedCode,
+            station = trimmedStation,
+            cabinet = trimmedCabinet,
+            trackingTail = trimmedTail,
+            courier = trimmedCourier,
             sourcePkg = "manual",
             receivedAt = now,
             status = PickupItem.STATUS_PENDING,
             confidence = 1f,
-            dedupeKey = dedupeKey(code, station, tail, now),
-            rawHash = Hash.sha256("manual|${code.trim()}|${station.trim()}")
+            dedupeKey = dedupeKey(trimmedCode, trimmedStation, trimmedTail, now),
+            rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation")
         )
-        val id = dao(context).insert(item)
+        val id = dao.insert(item)
         if (id > 0) WidgetRefresher.refresh(context)
         return id > 0
     }
