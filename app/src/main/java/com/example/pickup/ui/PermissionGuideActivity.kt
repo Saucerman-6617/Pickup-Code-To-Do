@@ -27,19 +27,25 @@ import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.example.pickup.R
+import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
@@ -70,8 +76,30 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
     val inkTertiary = pickupColors().inkTertiary
+    val readyGreen = Color(0xFF4CAF50)
+
     var showPrivacy by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
+
+    // 每次 ON_RESUME 刷新权限状态，从系统设置页返回时自动更新
+    var refreshTick by remember { mutableLongStateOf(0L) }
+    DisposableEffect(context) {
+        val activity = context as? ComponentActivity
+        if (activity != null) {
+            val ob = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+            }
+            activity.lifecycle.addObserver(ob)
+            onDispose { activity.lifecycle.removeObserver(ob) }
+        } else {
+            onDispose { }
+        }
+    }
+
+    val enabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
+    val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
+    val bound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
+    val allGranted = enabled && bound && battery
 
     Column(
         modifier = Modifier
@@ -120,6 +148,10 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
+        } else if (allGranted) {
+            PrimaryButton("开始使用", bgColor = readyGreen, onClick = onFinish)
+            Spacer(Modifier.height(12.dp))
+            OutlineButton("先手动用着", onClick = onFinish)
         } else {
             PrimaryButton(
                 "去授予权限",
@@ -130,6 +162,8 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             )
             Spacer(Modifier.height(12.dp))
             OutlineButton("先手动用着", onClick = onFinish)
+        }
+        if (!intro) {
             Spacer(Modifier.height(16.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(

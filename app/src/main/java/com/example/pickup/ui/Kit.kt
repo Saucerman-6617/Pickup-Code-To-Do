@@ -131,14 +131,14 @@ fun PrimaryButton(
     text: String,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
+    bgColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
     onClick: () -> Unit
 ) {
-    val brandBlue = MaterialTheme.colorScheme.primary
     Surface(
         onClick = onClick,
         enabled = enabled,
         shape = RoundedCornerShape(50),
-        color = if (enabled) brandBlue else brandBlue.copy(alpha = 0.4f),
+        color = if (enabled) bgColor else bgColor.copy(alpha = 0.4f),
         modifier = modifier
             .fillMaxWidth()
             .height(50.dp)
