@@ -40,7 +40,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pickup.R
-import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
@@ -110,15 +109,6 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             IconBullet("不开权限也能手动录入", Icons.Filled.Edit)
         }
         Spacer(Modifier.height(18.dp))
-        Text(
-            "查看完整隐私政策",
-            fontSize = 14.sp,
-            color = brandBlue,
-            modifier = Modifier
-                .clickable { showPrivacy = true }
-                .padding(8.dp)
-        )
-        Spacer(Modifier.height(10.dp))
 
         if (intro) {
             PrimaryButton("开始使用", onClick = onFinish)
@@ -132,10 +122,10 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             )
         } else {
             PrimaryButton(
-                "去开启通知使用权",
+                "去授予权限",
                 onClick = {
                     AppSettings.get(context).lastPermissionAskAt = System.currentTimeMillis()
-                    ListenerHealth.openSettings(context)
+                    showStatus = true
                 }
             )
             Spacer(Modifier.height(12.dp))
@@ -155,15 +145,16 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
                     lineHeight = 18.sp
                 )
             }
-            Text(
-                "权限运行自检",
-                fontSize = 13.sp,
-                color = brandBlue,
-                modifier = Modifier
-                    .clickable { showStatus = true }
-                    .padding(10.dp)
-            )
         }
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "查看完整隐私政策",
+            fontSize = 14.sp,
+            color = brandBlue,
+            modifier = Modifier
+                .clickable { showPrivacy = true }
+                .padding(8.dp)
+        )
         Spacer(Modifier.height(20.dp))
     }
 
