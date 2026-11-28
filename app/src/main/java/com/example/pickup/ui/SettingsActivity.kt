@@ -176,6 +176,11 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     Text("版本号", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                     Text("1.1.0", fontSize = 15.sp, color = pickupColors().inkTertiary)
                 }
+                RowDivider()
+                IconSettingRow(Icons.Filled.List, "开源信息", trailingChevron = true) {
+                    val url = "https://github.com/Saucerman-6617/Pickup-Code-To-Do"
+                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                }
             }
             Spacer(Modifier.height(28.dp))
         }
