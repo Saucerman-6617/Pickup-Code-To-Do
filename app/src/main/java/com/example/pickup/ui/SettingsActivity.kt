@@ -82,6 +82,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var showThemeDialog by remember { mutableStateOf(false) }
     var showClearDialog by remember { mutableStateOf(false) }
     var showPrivacy by remember { mutableStateOf(false) }
+    var showLicense by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
 
     Column(
@@ -177,10 +178,12 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     Text("1.1.0", fontSize = 15.sp, color = pickupColors().inkTertiary)
                 }
                 RowDivider()
-                IconSettingRow(Icons.Filled.List, "开源信息", trailingChevron = true) {
+                IconSettingRow(Icons.Filled.List, "源代码", trailingChevron = true) {
                     val url = "https://github.com/Saucerman-6617/Pickup-Code-To-Do"
                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
                 }
+                RowDivider()
+                IconSettingRow(Icons.Filled.Info, "开源许可证", trailingChevron = true) { showLicense = true }
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -246,6 +249,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
     }
 
     if (showPrivacy) PrivacyPolicyDialog { showPrivacy = false }
+    if (showLicense) LicenseDialog { showLicense = false }
     if (showStatus) ListenerStatusDialog { showStatus = false }
 }
 

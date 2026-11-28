@@ -382,6 +382,27 @@ fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
 }
 
 @Composable
+fun LicenseDialog(onDismiss: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    UiDialog(onDismiss = onDismiss) {
+        Text("开源许可证", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+        Spacer(Modifier.height(6.dp))
+        Text("Apache License 2.0", fontSize = 13.sp, color = pickupColors().inkTertiary)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            License.TEXT,
+            fontSize = 12.sp,
+            color = inkSecondary,
+            lineHeight = 19.sp,
+            modifier = Modifier.verticalScroll(rememberScrollState())
+        )
+        Spacer(Modifier.height(18.dp))
+        PrimaryButton(text = "我知道了", onClick = onDismiss)
+    }
+}
+
+@Composable
 fun ListenerStatusDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val enabled = ListenerHealth.isEnabled(context)
@@ -483,5 +504,33 @@ object PrivacyPolicy {    val TEXT = """
 
         十、联系方式与生效日期
         如有疑问，可通过应用商店页面的开发者联系方式与我们联系。本政策自应用发布之日起生效。
+    """.trimIndent()
+}
+
+object License {
+    val TEXT = """
+        Copyright 2025 Saucerman-6617
+
+        Licensed under the Apache License, Version 2.0 (the "License");
+        you may not use this file except in compliance with the License.
+        You may obtain a copy of the License at
+
+            http://www.apache.org/licenses/LICENSE-2.0
+
+        Unless required by applicable law or agreed to in writing, software
+        distributed under the License is distributed on an "AS IS" BASIS,
+        WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+        See the License for the specific language governing permissions and
+        limitations under the License.
+
+        ---
+
+        本应用包含以下第三方开源组件：
+
+        • Jetpack Compose Material3 — Apache 2.0
+        • AndroidX Lifecycle / WorkManager — Apache 2.0
+        • Room (SQLite + ORM) — Apache 2.0
+        • DataStore Preferences — Apache 2.0
+        • Kotlin Standard Library — Apache 2.0
     """.trimIndent()
 }
