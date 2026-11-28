@@ -1,5 +1,8 @@
 package com.example.pickup.ui
 
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -52,6 +55,7 @@ import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.ThemeMode
 import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
+import com.example.pickup.widget.PickupWidgetProvider
 import com.example.pickup.widget.WidgetRefresher
 import kotlinx.coroutines.launch
 
@@ -131,6 +135,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
             SectionLabel("小组件", Modifier.padding(start = 4.dp, top = 18.dp))
             CardSurface {
+                IconSettingRow(painterResource(R.drawable.ic_widget), "创建桌面小组件", trailingChevron = true) {
+                    requestPinWidget(context)
+                }
+                RowDivider()
                 SwitchRow(
                     title = "显示疑似待确认",
                     checked = showUncertain,
@@ -293,6 +301,32 @@ private fun IconCircle(painter: Painter) {
         contentAlignment = Alignment.Center
     ) {
         Icon(painter = painter, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+    }
+}
+
+/**
+ * 请求桌面启动器在主屏幕上固定一个取件码小组件。
+ * 流程：
+ *  1. 检查是否支持 PIN_WIDGET 能力（部分启动器不支持，返回 false）
+ *  2. 调用 requestPinAppWidget，系统会弹出确认对话框
+ *  3. 无论结果如何都 toast 提示：如果没弹出确认 → 权限/启动器问题
+ */
+private fun requestPinWidget(context: android.content.Context) {
+    val am = AppWidgetManager.getInstance(context)
+    val provider = ComponentName(context, PickupWidgetProvider::class.java)
+    val supported = runCatching { am.isRequestPinAppWidgetSupported }.getOrDefault(false)
+    if (!supported) {
+        context.toast("当前桌面启动器不支持自动添加小组件")
+        return
+    }
+    // 用 BroadcastReceiver 接收结果也可以，但用户只需要 2 秒提示，直接启动即可
+    val success = runCatching {
+        am.requestPinAppWidget(provider, null, null)
+    }
+    if (success.isFailure) {
+        context.toast("创建失败，请检查是否授予创建桌面快捷方式的权限")
+    } else {
+        context.toast("如果创建失败，请检查是否授予创建桌面快捷方式的权限")
     }
 }
 

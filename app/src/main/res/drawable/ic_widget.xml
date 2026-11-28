@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- IconPark: Others/widget.svg converted to stroke-only VectorDrawable -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- top-left square -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1177F3"
+        android:strokeWidth="1.5"
+        android:pathData="M3,3h7v7h-7z" />
+    <!-- top-right square -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1177F3"
+        android:strokeWidth="1.5"
+        android:pathData="M14,3h7v7h-7z" />
+    <!-- bottom-left square -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1177F3"
+        android:strokeWidth="1.5"
+        android:pathData="M3,14h7v7h-7z" />
+    <!-- bottom-right square -->
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#1177F3"
+        android:strokeWidth="1.5"
+        android:pathData="M14,14h7v7h-7z" />
+</vector>
