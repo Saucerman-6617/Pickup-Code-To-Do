@@ -114,4 +114,4 @@ APK 产物：`app/build/outputs/apk/debug/app-debug.apk`
 
 ## 📜 License
 
-MIT
+[Apache License 2.0](./LICENSE)
