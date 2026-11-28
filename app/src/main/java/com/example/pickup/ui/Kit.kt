@@ -43,6 +43,8 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import com.example.pickup.R
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
@@ -437,10 +439,25 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         val inkTertiary = pickupColors().inkTertiary
         val brandBlue = MaterialTheme.colorScheme.primary
         val dangerRed = MaterialTheme.colorScheme.error
-        Text("运行状态自检", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
-        Spacer(Modifier.height(6.dp))
-        Text("以下状态均在本机检测，不会上传", fontSize = 12.sp, color = inkTertiary)
-        Spacer(Modifier.height(14.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("运行状态自检", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+                Spacer(Modifier.height(4.dp))
+                Text("以下状态均在本机检测，不会上传", fontSize = 12.sp, color = inkTertiary)
+            }
+            androidx.compose.material3.IconButton(onClick = { refreshTick++ }) {
+                Icon(
+                    painter = painterResource(R.drawable.ic_refresh),
+                    contentDescription = "刷新",
+                    tint = inkSecondary,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
+        }
+        Spacer(Modifier.height(10.dp))
         StatusRow("通知使用权", if (enabled) "已开启" else "未开启", StatusPos.POS, "去设置") { ListenerHealth.openSettings(context) }
         StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", if (settings.lastConnectedAt > 0) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
         StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG, "去设置") {
