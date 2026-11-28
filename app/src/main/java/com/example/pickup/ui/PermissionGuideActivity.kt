@@ -95,6 +95,10 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             onDispose { }
         }
     }
+    // 自检弹窗关闭时也触发一次刷新（弹窗内手动点了刷新按钮的场景）
+    var prevShowStatus by remember { mutableStateOf(false) }
+    if (prevShowStatus != showStatus && !showStatus) refreshTick++
+    prevShowStatus = showStatus
 
     val enabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
     val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
@@ -148,11 +152,8 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
                 textAlign = TextAlign.Center,
                 modifier = Modifier.padding(horizontal = 12.dp)
             )
-        } else if (allGranted) {
-            PrimaryButton("开始使用", bgColor = readyGreen, onClick = onFinish)
-            Spacer(Modifier.height(12.dp))
-            OutlineButton("先手动用着", onClick = onFinish)
         } else {
+            // 主按钮始终蓝色「去授予权限」，点开自检弹窗
             PrimaryButton(
                 "去授予权限",
                 onClick = {
@@ -161,7 +162,12 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
                 }
             )
             Spacer(Modifier.height(12.dp))
-            OutlineButton("先手动用着", onClick = onFinish)
+            if (allGranted) {
+                // 三项权限都齐了 → 副按钮变成绿色实心「开始使用」
+                PrimaryButton("开始使用", bgColor = readyGreen, onClick = onFinish)
+            } else {
+                OutlineButton("先手动用着", onClick = onFinish)
+            }
         }
         if (!intro) {
             Spacer(Modifier.height(16.dp))

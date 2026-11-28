@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -67,6 +68,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pickup.R
 import com.example.pickup.capture.ListenerHealth
+import com.example.pickup.data.AppSettings
 import com.example.pickup.data.PickupDatabase
 import com.example.pickup.data.PickupItem
 import com.example.pickup.data.PickupRepository
@@ -123,22 +125,24 @@ private fun MainScreen() {
     val scope = rememberCoroutineScope()
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var listenerEnabled by remember { mutableStateOf(ListenerHealth.isEnabled(context)) }
     var menuItemId by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf<PickupItem?>(null) }
     var confirming by remember { mutableStateOf<PickupItem?>(null) }
     var refreshing by remember { mutableStateOf(false) }
 
+    // 三项权限联合跟踪，每次 ON_RESUME 重新检测
+    var refreshTick by remember { mutableLongStateOf(0L) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                listenerEnabled = ListenerHealth.isEnabled(context)
-            }
+            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
+    val listenerEnabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
+    val batteryUnrestricted = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
+    val everBound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
 
     val pending = items.filter { it.status == PickupItem.STATUS_PENDING }
     val uncertain = items.filter { it.status == PickupItem.STATUS_UNCERTAIN }
@@ -196,7 +200,14 @@ private fun MainScreen() {
             }
         }
 
-        if (!listenerEnabled) {
+        // 三项权限都齐了 → 隐藏提示；否则显示最紧迫的那一条
+        val hintText = when {
+            !listenerEnabled -> "通知读取未生效，点击授予权限"
+            !everBound -> "通知监听未连接，请重新进入应用"
+            !batteryUnrestricted -> "电池优化可能限制后台运行"
+            else -> null  // 全齐 → 不显示
+        }
+        if (hintText != null) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -213,7 +224,7 @@ private fun MainScreen() {
                         .background(brandOrange)
                 )
                 Spacer(Modifier.width(8.dp))
-                Text("通知读取未生效", fontSize = 14.sp, color = brandOrange, fontWeight = FontWeight.Medium)
+                Text(hintText, fontSize = 14.sp, color = brandOrange, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(4.dp))
                 Text("›", fontSize = 15.sp, color = brandOrange)
             }
