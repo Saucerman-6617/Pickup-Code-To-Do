@@ -22,9 +22,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.List
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -39,12 +36,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pickup.R
 import com.example.pickup.data.AppSettings
 import com.example.pickup.data.PickupRepository
 import com.example.pickup.parse.UserRuleStore
@@ -155,16 +154,16 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
             SectionLabel("工具", Modifier.padding(start = 4.dp, top = 18.dp))
             CardSurface {
-                IconSettingRow(Icons.Filled.Refresh, "权限运行自检") { showStatus = true }
+                IconSettingRow(painterResource(R.drawable.ic_scan_setting), "权限运行自检") { showStatus = true }
                 RowDivider()
-                IconSettingRow(Icons.Filled.List, "解析规则管理") {
+                IconSettingRow(painterResource(R.drawable.ic_config), "解析规则管理") {
                     context.startActivity(android.content.Intent(context, RuleManageActivity::class.java))
                 }
             }
 
             SectionLabel("关于", Modifier.padding(start = 4.dp, top = 18.dp))
             CardSurface {
-                IconSettingRow(Icons.Filled.CheckCircle, "隐私政策", trailingChevron = true) { showPrivacy = true }
+                IconSettingRow(painterResource(R.drawable.ic_shield), "隐私政策", trailingChevron = true) { showPrivacy = true }
                 RowDivider()
                 Row(
                     modifier = Modifier
@@ -172,18 +171,18 @@ private fun SettingsScreen(onBack: () -> Unit) {
                         .padding(horizontal = 18.dp, vertical = 15.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconCircle(Icons.Filled.Info)
+                    IconCircle(painterResource(R.drawable.ic_certificate))
                     Spacer(Modifier.size(12.dp))
                     Text("版本号", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                     Text("1.1.0", fontSize = 15.sp, color = pickupColors().inkTertiary)
                 }
                 RowDivider()
-                IconSettingRow(Icons.Filled.List, "源代码", trailingChevron = true) {
+                IconSettingRow(painterResource(R.drawable.ic_code), "源代码", trailingChevron = true) {
                     val url = "https://github.com/Saucerman-6617/Pickup-Code-To-Do"
                     context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
                 }
                 RowDivider()
-                IconSettingRow(Icons.Filled.Info, "开源许可证", trailingChevron = true) { showLicense = true }
+                IconSettingRow(painterResource(R.drawable.ic_agreement), "开源许可证", trailingChevron = true) { showLicense = true }
             }
             Spacer(Modifier.height(28.dp))
         }
@@ -261,7 +260,7 @@ private fun themeModeLabel(mode: Int): String = when (mode) {
 
 @Composable
 private fun IconSettingRow(
-    icon: ImageVector,
+    painter: Painter,
     title: String,
     trailingChevron: Boolean = false,
     onClick: () -> Unit
@@ -275,7 +274,7 @@ private fun IconSettingRow(
             .padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        IconCircle(icon)
+        IconCircle(painter)
         Spacer(Modifier.size(12.dp))
         Text(title, fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
         if (trailingChevron) {
@@ -285,7 +284,7 @@ private fun IconSettingRow(
 }
 
 @Composable
-private fun IconCircle(icon: ImageVector) {
+private fun IconCircle(painter: Painter) {
     Box(
         modifier = Modifier
             .size(24.dp)
@@ -293,7 +292,7 @@ private fun IconCircle(icon: ImageVector) {
             .background(MaterialTheme.colorScheme.surfaceVariant),
         contentAlignment = Alignment.Center
     ) {
-        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+        Icon(painter = painter, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
     }
 }
 
