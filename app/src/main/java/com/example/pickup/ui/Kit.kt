@@ -394,8 +394,7 @@ fun LicenseDialog(onDismiss: () -> Unit) {
             License.TEXT,
             fontSize = 12.sp,
             color = inkSecondary,
-            lineHeight = 19.sp,
-            modifier = Modifier.verticalScroll(rememberScrollState())
+            lineHeight = 19.sp
         )
         Spacer(Modifier.height(18.dp))
         PrimaryButton(text = "我知道了", onClick = onDismiss)
