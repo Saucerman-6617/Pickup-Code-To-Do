@@ -37,6 +37,15 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -404,10 +413,24 @@ fun LicenseDialog(onDismiss: () -> Unit) {
 @Composable
 fun ListenerStatusDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
-    val enabled = ListenerHealth.isEnabled(context)
-    val settings = AppSettings.get(context)
-    val battery = ListenerHealth.isBatteryUnrestricted(context)
-    val autoStart = ListenerHealth.checkAutoStart(context)
+    // 每次 Activity ON_RESUME 就 tick++，强制重新检测 4 项权限状态
+    var refreshTick by remember { mutableLongStateOf(0L) }
+    DisposableEffect(context) {
+        val activity = context as? ComponentActivity
+        if (activity != null) {
+            val ob = LifecycleEventObserver { _, event ->
+                if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+            }
+            activity.lifecycle.addObserver(ob)
+            onDispose { activity.lifecycle.removeObserver(ob) }
+        } else {
+            onDispose { }
+        }
+    }
+    val enabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
+    val settings = remember(refreshTick) { AppSettings.get(context) }
+    val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
+    val autoStart = remember(refreshTick) { ListenerHealth.checkAutoStart(context) }
     UiDialog(onDismiss = onDismiss) {
         val ink = MaterialTheme.colorScheme.onSurface
         val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
