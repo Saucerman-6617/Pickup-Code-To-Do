@@ -458,7 +458,7 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", StatusPos.POS, "去设置") { ListenerHealth.openSettings(context) }
+        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", if (enabled) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
         StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", if (settings.lastConnectedAt > 0) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
         StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG, "去设置") {
             runCatching {
