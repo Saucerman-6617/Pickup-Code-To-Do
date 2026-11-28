@@ -501,8 +501,9 @@ object PrivacyPolicy {    val TEXT = """
         九、未成年人
         本应用不面向未成年人单独提供服务，不收集任何身份信息。
 
-        十、联系方式与生效日期
-        如有疑问，可通过应用商店页面的开发者联系方式与我们联系。本政策自应用发布之日起生效。
+        十、GitHub 联系方式与生效日期
+        本应用是开源项目，源码托管于 GitHub：https://github.com/Saucerman-6617/Pickup-Code-To-Do
+        欢迎提交 Issue 反馈问题、提交 Pull Request 参与二次开发。本政策自应用发布之日起生效。
     """.trimIndent()
 }
 

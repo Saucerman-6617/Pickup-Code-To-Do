@@ -163,8 +163,6 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
             SectionLabel("关于", Modifier.padding(start = 4.dp, top = 18.dp))
             CardSurface {
-                IconSettingRow(painterResource(R.drawable.ic_shield), "隐私政策", trailingChevron = true) { showPrivacy = true }
-                RowDivider()
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -176,6 +174,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     Text("版本号", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
                     Text("1.1.0", fontSize = 15.sp, color = pickupColors().inkTertiary)
                 }
+                RowDivider()
+                IconSettingRow(painterResource(R.drawable.ic_shield), "隐私政策", trailingChevron = true) { showPrivacy = true }
                 RowDivider()
                 IconSettingRow(painterResource(R.drawable.ic_code), "源代码", trailingChevron = true) {
                     val url = "https://github.com/Saucerman-6617/Pickup-Code-To-Do"
