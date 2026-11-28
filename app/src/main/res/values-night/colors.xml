@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="page_bg">#0E1015</color>
+
+    <!-- 桌面组件 -->
+    <color name="widget_bg">#1C1D20</color>
+    <color name="widget_text_primary">#F2F3F5</color>
+    <color name="widget_text_secondary">#A5AAB2</color>
+    <color name="widget_divider">#2A2C30</color>
+    <color name="widget_code">#5AA0FF</color>
+
+    <color name="ic_launcher_background">#0E1015</color>
+</resources>

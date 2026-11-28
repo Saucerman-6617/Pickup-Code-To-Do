@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Pickup Codes</string>
+    <string name="notification_listener_label">Pickup code notification reader</string>
+
+    <string name="widget_title">Pickup Codes</string>
+    <string name="widget_desc">Keep parcel pickup codes on your home screen and tap to mark them as picked up</string>
+    <string name="widget_empty">No pending parcels\nThey appear here when a pickup notification arrives</string>
+    <string name="widget_loading">Loading…</string>
+    <string name="cd_refresh">Refresh</string>
+</resources>

@@ -1,0 +1,224 @@
+package com.example.pickup.ui.theme
+
+import android.content.Context
+import android.content.res.Configuration
+import android.view.Window
+import androidx.appcompat.app.AppCompatDelegate
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Shapes
+import androidx.compose.material3.Typography
+import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+
+// ============================================================
+// Light 模式基准色（顶层 val 保留，供非 @Composable 场景引用）
+// ============================================================
+val BrandBlue = Color(0xFF1177F3)
+val BrandBlueDark = Color(0xFF0B5FCC)
+val BrandOrange = Color(0xFFFA7806)
+val PageBg = Color(0xFFF6F7FB)
+val CardBg = Color(0xFFFFFFFF)
+val Ink = Color(0xFF0D0D0D)
+val InkSecondary = Color(0xFF6B6F76)
+val InkTertiary = Color(0xFF9AA0A6)
+val LineGray = Color(0xFFF0F1F4)
+val BlueSoft = Color(0xFFE8F1FE)
+val UncertainBg = Color(0xFFEEF5FD)
+val OrangeSoft = Color(0xFFFFF3E6)
+val DangerRed = Color(0xFFE5484D)
+
+// ============================================================
+// 深色模式专用颜色（私有，仅供内部 CompositionLocal 使用）
+// ============================================================
+private val DarkPageBg = Color(0xFF0E1015)
+private val DarkCardBg = Color(0xFF181B22)
+private val DarkInk = Color(0xFFE6E9EF)
+private val DarkInkSecondary = Color(0xFF9BA1AB)
+private val DarkInkTertiary = Color(0xFF6B707B)
+private val DarkLineGray = Color(0xFF252A33)
+private val DarkBlueSoft = Color(0xFF102A47)
+private val DarkUncertainBg = Color(0xFF1C2430)
+private val DarkOrangeSoft = Color(0xFF3A2510)
+private val DarkBrandBlue = Color(0xFF5AA0FF)
+
+// ============================================================
+// Material3 ColorScheme 定义
+// ============================================================
+private val PickupLightColorScheme = lightColorScheme(
+    primary = BrandBlue,
+    onPrimary = Color.White,
+    primaryContainer = BlueSoft,
+    onPrimaryContainer = BrandBlueDark,
+    secondary = BrandOrange,
+    onSecondary = Color.White,
+    background = PageBg,
+    onBackground = Ink,
+    surface = CardBg,
+    onSurface = Ink,
+    surfaceVariant = BlueSoft,
+    onSurfaceVariant = InkSecondary,
+    outline = LineGray,
+    error = DangerRed
+)
+
+private val PickupDarkColorScheme = darkColorScheme(
+    primary = DarkBrandBlue,
+    onPrimary = Color.White,
+    primaryContainer = DarkBlueSoft,
+    onPrimaryContainer = DarkBrandBlue,
+    secondary = BrandOrange,
+    onSecondary = Color.White,
+    background = DarkPageBg,
+    onBackground = DarkInk,
+    surface = DarkCardBg,
+    onSurface = DarkInk,
+    surfaceVariant = DarkBlueSoft,
+    onSurfaceVariant = DarkInkSecondary,
+    outline = DarkLineGray,
+    error = DangerRed
+)
+
+// ============================================================
+// 额外颜色集（Material3 ColorScheme 未覆盖的语义色）
+// ============================================================
+data class PickupExtraColors(
+    val inkTertiary: Color,
+    val uncertainBg: Color,
+    val orangeSoft: Color,
+    val brandOrange: Color = BrandOrange
+)
+
+private val LightExtraColors = PickupExtraColors(
+    inkTertiary = InkTertiary,
+    uncertainBg = UncertainBg,
+    orangeSoft = OrangeSoft
+)
+
+private val DarkExtraColors = PickupExtraColors(
+    inkTertiary = DarkInkTertiary,
+    uncertainBg = DarkUncertainBg,
+    orangeSoft = DarkOrangeSoft
+)
+
+private val LocalPickupExtraColors = staticCompositionLocalOf { LightExtraColors }
+
+/** 在 @Composable 作用域内获取深色/浅色模式下正确的额外颜色 */
+@Composable
+fun pickupColors(): PickupExtraColors = LocalPickupExtraColors.current
+
+// ============================================================
+// 主题模式常量
+// ============================================================
+object ThemeMode {
+    const val FOLLOW_SYSTEM = 0
+    const val LIGHT = 1
+    const val DARK = 2
+}
+
+/**
+ * 根据主题模式判断是否深色模式。
+ * 传入 themeMode：0=跟随系统，1=浅色，2=深色
+ */
+fun isDarkTheme(context: Context, themeMode: Int): Boolean = when (themeMode) {
+    ThemeMode.LIGHT -> false
+    ThemeMode.DARK -> true
+    else -> {
+        val currentNightMode = context.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        currentNightMode == Configuration.UI_MODE_NIGHT_YES
+    }
+}
+
+/**
+ * 将 themeMode (0/1/2) 应用到 AppCompatDelegate，让系统层的
+ * windowBackground / statusBarColor / DayNight 主题覆盖跟着切换。
+ * 必须在 Activity.onCreate / 主题变化时调用。
+ */
+fun applyThemeMode(themeMode: Int) {
+    val nightMode = when (themeMode) {
+        ThemeMode.LIGHT -> AppCompatDelegate.MODE_NIGHT_NO
+        ThemeMode.DARK -> AppCompatDelegate.MODE_NIGHT_YES
+        else -> AppCompatDelegate.MODE_NIGHT_FOLLOW_SYSTEM
+    }
+    AppCompatDelegate.setDefaultNightMode(nightMode)
+}
+
+/**
+ * 根据主题模式动态设置 Window 的状态栏/导航栏图标明暗。
+ * XML 中的 windowLightStatusBar 只在 Activity 创建时生效一次；
+ * 运行中切换主题（AppCompatDelegate.setDefaultNightMode）后需要手动更新。
+ * 使用 WindowInsetsControllerCompat 自动兼容所有 API 级别。
+ */
+fun configureEdgeToEdge(window: Window, context: Context, themeMode: Int) {
+    val useDark = isDarkTheme(context, themeMode)
+    // windowLightStatusBar=true 表示状态栏图标是深色（对应浅色背景）
+    // windowLightStatusBar=false 表示状态栏图标是浅色（对应深色背景）
+    val isLightIcons = !useDark
+    val controller = WindowInsetsControllerCompat(window, window.decorView)
+    controller.isAppearanceLightStatusBars = isLightIcons
+    controller.isAppearanceLightNavigationBars = isLightIcons
+}
+
+// ============================================================
+// Typography & Shapes
+// ============================================================
+private val PickupTypography = Typography().let { base ->
+    base.copy(
+        titleLarge = base.titleLarge.copy(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.Bold,
+            fontSize = 24.sp
+        ),
+        titleMedium = base.titleMedium.copy(
+            fontFamily = FontFamily.SansSerif,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 17.sp
+        ),
+        bodyLarge = base.bodyLarge.copy(fontSize = 16.sp),
+        bodyMedium = base.bodyMedium.copy(fontSize = 14.sp),
+        bodySmall = base.bodySmall.copy(fontSize = 12.sp)
+    )
+}
+
+private val PickupShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp)
+)
+
+/**
+ * 应用主题。默认从 AppSettings 读取 themeMode（0=跟随系统）。
+ * 调用方也可以显式传 themeMode 覆盖。
+ */
+@Composable
+fun PickupTheme(
+    themeMode: Int? = null,
+    content: @Composable () -> Unit
+) {
+    val context = LocalContext.current
+    val mode = themeMode
+        ?: com.example.pickup.data.AppSettings.get(context).themeMode
+    val useDark = isDarkTheme(context, mode)
+    CompositionLocalProvider(
+        LocalPickupExtraColors provides if (useDark) DarkExtraColors else LightExtraColors
+    ) {
+        MaterialTheme(
+            colorScheme = if (useDark) PickupDarkColorScheme else PickupLightColorScheme,
+            typography = PickupTypography,
+            shapes = PickupShapes,
+            content = content
+        )
+    }
+}

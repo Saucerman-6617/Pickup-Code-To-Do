@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">取件码待办</string>
+    <string name="notification_listener_label">取件码通知识别</string>
+
+    <string name="widget_title">取件码待办</string>
+    <string name="widget_desc">把快递取件码放在桌面，点一下即可标记已取</string>
+    <string name="widget_empty">暂无待取包裹\n收到快递通知后自动出现</string>
+    <string name="widget_loading">加载中…</string>
+    <string name="cd_refresh">刷新</string>
+</resources>

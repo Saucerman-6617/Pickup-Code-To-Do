@@ -1,0 +1,28 @@
+# Gradle
+.gradle/
+build/
+app/build/
+
+# Kotlin
+.kotlin/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.DS_Store
+
+# Android
+local.properties
+*.apk
+*.aab
+*.dex
+*.keystore
+captures/
+.externalNativeBuild/
+.cxx/
+
+# 开发文档与原型图
+原型设计图/
+*.docx
+*.pdf

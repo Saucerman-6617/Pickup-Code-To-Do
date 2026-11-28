@@ -1,0 +1,172 @@
+package com.example.pickup.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.pickup.R
+import com.example.pickup.capture.ListenerHealth
+import com.example.pickup.data.AppSettings
+import com.example.pickup.ui.theme.pickupColors
+import com.example.pickup.ui.theme.PickupTheme
+import com.example.pickup.ui.theme.applyThemeMode
+import com.example.pickup.ui.theme.configureEdgeToEdge
+
+class PermissionGuideActivity : ComponentActivity() {
+
+    companion object {
+        const val EXTRA_INTRO = "extra_intro"
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val settings = AppSettings.get(this)
+        applyThemeMode(settings.themeMode)
+        configureEdgeToEdge(window, this, settings.themeMode)
+        val intro = intent.getBooleanExtra(EXTRA_INTRO, false)
+        setContent {
+            PickupTheme { GuideScreen(intro = intro, onFinish = { finish() }) }
+        }
+    }
+}
+
+@Composable
+private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
+    val context = LocalContext.current
+    val ink = MaterialTheme.colorScheme.onSurface
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val inkTertiary = pickupColors().inkTertiary
+    var showPrivacy by remember { mutableStateOf(false) }
+    var showStatus by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Spacer(Modifier.height(28.dp))
+        Image(
+            painter = painterResource(R.drawable.onboarding_parcel),
+            contentDescription = null,
+            modifier = Modifier.height(150.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+        Text(
+            "取件码，一屏可见",
+            fontSize = 27.sp,
+            fontWeight = FontWeight.Bold,
+            color = ink
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "自动识别快递通知，生成桌面待办",
+            fontSize = 14.sp,
+            color = inkTertiary
+        )
+        Spacer(Modifier.height(26.dp))
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            IconBullet("数据仅保存在本机", Icons.Filled.Lock)
+            IconBullet("不读取验证码与聊天消息", Icons.Filled.Notifications)
+            IconBullet("不开权限也能手动录入", Icons.Filled.Edit)
+        }
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "查看完整隐私政策",
+            fontSize = 14.sp,
+            color = brandBlue,
+            modifier = Modifier
+                .clickable { showPrivacy = true }
+                .padding(8.dp)
+        )
+        Spacer(Modifier.height(10.dp))
+
+        if (intro) {
+            PrimaryButton("开始使用", onClick = onFinish)
+            Spacer(Modifier.height(16.dp))
+            Text(
+                "首次启动不申请任何权限；你可以在首页随时开启自动识别。",
+                fontSize = 12.sp,
+                color = inkTertiary,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+        } else {
+            PrimaryButton(
+                "去开启通知使用权",
+                onClick = {
+                    AppSettings.get(context).lastPermissionAskAt = System.currentTimeMillis()
+                    ListenerHealth.openSettings(context)
+                }
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlineButton("先手动用着", onClick = onFinish)
+            Spacer(Modifier.height(16.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier
+                        .size(4.dp)
+                        .background(inkTertiary)
+                )
+                Text(
+                    "仅读取快递通知的标题与正文，本机解析，不上传、不存原文",
+                    fontSize = 12.sp,
+                    color = inkTertiary,
+                    textAlign = TextAlign.Center,
+                    lineHeight = 18.sp
+                )
+            }
+            Text(
+                "权限运行自检",
+                fontSize = 13.sp,
+                color = brandBlue,
+                modifier = Modifier
+                    .clickable { showStatus = true }
+                    .padding(10.dp)
+            )
+        }
+        Spacer(Modifier.height(20.dp))
+    }
+
+    if (showPrivacy) PrivacyPolicyDialog { showPrivacy = false }
+    if (showStatus) ListenerStatusDialog { showStatus = false }
+}

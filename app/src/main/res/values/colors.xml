@@ -1,0 +1,16 @@
+<resources>
+    <!-- 通用 -->
+    <color name="brand_blue">#1177F3</color>
+    <color name="brand_orange">#FA7806</color>
+    <color name="page_bg">#F6F7FB</color>
+    <color name="text_tertiary">#9AA0A6</color>
+
+    <!-- 桌面组件（values-night 覆盖） -->
+    <color name="widget_bg">#FFFFFF</color>
+    <color name="widget_text_primary">#0D0D0D</color>
+    <color name="widget_text_secondary">#8A8F99</color>
+    <color name="widget_divider">#F0F1F4</color>
+    <color name="widget_code">#1177F3</color>
+
+    <color name="ic_launcher_background">#1177F3</color>
+</resources>

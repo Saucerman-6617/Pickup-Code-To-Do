@@ -1,0 +1,172 @@
+package com.example.pickup
+
+import com.example.pickup.capture.NotificationText
+import com.example.pickup.capture.SourceFilter
+import com.example.pickup.capture.isRedacted
+import com.example.pickup.data.PickupRepository
+import com.example.pickup.parse.PickupParser
+import com.example.pickup.util.DisplayText
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+/** 文档 §11.1 解析用例表 T01–T16 */
+class PickupParserTest {
+
+    private fun parse(title: String, body: String = "") =
+        PickupParser.parse(NotificationText(title, body))
+
+    @Test
+    fun t01_cainiaoClassic() {
+        val text = NotificationText("【圆通快递】凭16-4-0831到望京SOHO菜鸟驿站取运单尾号0831包裹")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = parse(text.title)
+        assertNotNull(result)
+        assertEquals("16-4-0831", result!!.code)
+        assertEquals("望京SOHO菜鸟驿站", result.station)
+        assertEquals("0831", result.trackingTail)
+        assertTrue(result.confidence >= 0.8f)
+    }
+
+    @Test
+    fun t02_fengchaoCabinet() {
+        val text = NotificationText("【丰巢】您的取件码 447192，请到A123号柜取件，尾号9021")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = parse(text.title)!!
+        assertEquals("447192", result.code)
+        assertTrue(result.station.contains("A123"))
+        assertEquals("9021", result.trackingTail)
+        assertTrue(result.confidence >= 0.8f)
+    }
+
+    @Test
+    fun t03_fullAddress() {
+        val text = NotificationText("菜鸟驿站：取件码：883726，碧桂园东轩百货熊猫柜，1区")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = parse(text.title)!!
+        assertEquals("883726", result.code)
+        assertTrue(result.station.contains("东轩百货"))
+        assertEquals("1区", result.cabinet)
+        assertEquals("菜鸟", result.courier)
+    }
+
+    @Test
+    fun t04_zhongtongExplicit() {
+        val text = NotificationText("【中通】取货码 D-0831 到 XX 小区南门驿站取件")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = parse(text.title)!!
+        assertEquals("D-0831", result.code)
+        assertTrue(result.station.contains("南门"))
+        assertEquals("中通", result.courier)
+    }
+
+    @Test
+    fun t05_unknownStationNeedsConfirm() {
+        val text = NotificationText("【顺丰】您有包裹已到，凭 5-2-3011 取件")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = parse(text.title)!!
+        assertEquals("5-2-3011", result.code)
+        assertEquals(PickupParser.UNKNOWN_STATION, result.station)
+        assertTrue(result.confidence in 0.6f..0.79f)
+    }
+
+    @Test
+    fun t06_bankOtpRejected() {
+        val text = NotificationText("【银行】您的验证码 883726，请勿转发")
+        assertFalse(SourceFilter.isPickupCandidate(text))
+        assertNull(parse(text.title))
+    }
+
+    @Test
+    fun t07_loginOtpRejected() {
+        val text = NotificationText("【某App】登录验证码 447192")
+        assertFalse(SourceFilter.isPickupCandidate(text))
+        assertNull(parse(text.title))
+    }
+
+    @Test
+    fun t08_signedRejected() {
+        val text = NotificationText("您的快递已签收，签收人：本人")
+        assertFalse(SourceFilter.isPickupCandidate(text))
+        assertNull(parse(text.title))
+    }
+
+    @Test
+    fun t09_deliveringRejected() {
+        val text = NotificationText("【中通】快递正在派送中，请保持电话畅通")
+        assertFalse(SourceFilter.isPickupCandidate(text))
+        assertNull(parse(text.title))
+    }
+
+    @Test
+    fun t10_marketingRejected() {
+        val text = NotificationText("【电商】双11优惠来袭，满减促销")
+        assertFalse(SourceFilter.isPickupCandidate(text))
+        assertNull(parse(text.title))
+    }
+
+    @Test
+    fun t11_sameNotificationDeduped() {
+        val at = 1_764_000_000_000L
+        val first = PickupRepository.dedupeKey("16-4-0831", "望京SOHO菜鸟驿站", "0831", at)
+        val second = PickupRepository.dedupeKey("16-4-0831", "望京SOHO菜鸟驿站", "0831", at)
+        val third = PickupRepository.dedupeKey("16-4-0831", "望京SOHO菜鸟驿站", "0831", at)
+        assertEquals(first, second)
+        assertEquals(first, third)
+    }
+
+    @Test
+    fun t12_differentTailIsNewItem() {
+        val at = 1_764_000_000_000L
+        val a = PickupRepository.dedupeKey("16-4-0831", "望京SOHO菜鸟驿站", "0831", at)
+        val b = PickupRepository.dedupeKey("16-4-0831", "望京SOHO菜鸟驿站", "0832", at)
+        assertNotEquals(a, b)
+    }
+
+    @Test
+    fun t13_foldedNotificationLines() {
+        val text = NotificationText(
+            title = "菜鸟驿站",
+            body = "取件码：883726\n望京SOHO菜鸟驿站\n请于今日 21:00 前取件"
+        )
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = PickupParser.parse(text)!!
+        assertEquals("883726", result.code)
+        assertTrue(result.station.contains("望京SOHO"))
+    }
+
+    @Test
+    fun t14_redactedContentSkipped() {
+        val text = NotificationText("Sensitive notification content hidden")
+        assertTrue(text.isRedacted())
+        assertFalse(SourceFilter.isPickupCandidate(text))
+    }
+
+    @Test
+    fun t15_duplicateCabinetInMeta() {
+        val meta = DisplayText.meta("XX小区4号柜1区", "1区", null, null)
+        assertFalse(meta.contains("1区"))
+    }
+
+    @Test
+    fun t16_twoCodesTakeFirst() {
+        val text = NotificationText("取件码 883726，另一件取件码 447192，请到南门驿站取件")
+        val result = PickupParser.parse(text)!!
+        assertEquals("883726", result.code)
+    }
+
+    @Test
+    fun t17_yixiaogeBuiltinRule() {
+        val text = NotificationText("【驿小哥】您的包裹已到幸福小区南门驿站，凭1-2-3-123456 取件")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = PickupParser.parse(text)!!
+        assertEquals("1-2-3-123456", result.code)
+        assertEquals("幸福小区南门驿站", result.station)
+        assertTrue(result.confidence >= 0.8f)
+        assertEquals("Y01", com.example.pickup.parse.RuleSet.builtinRules().first().first)
+    }
+}

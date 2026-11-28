@@ -1,0 +1,47 @@
+package com.example.pickup.data
+
+import androidx.room.Entity
+import androidx.room.Index
+import androidx.room.PrimaryKey
+
+@Entity(
+    tableName = "pickup_items",
+    indices = [Index(value = ["dedupeKey"], unique = true)]
+)
+data class PickupItem(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0L,
+    /** 取件码，如 "16-4-0831"、"883726" */
+    val code: String,
+    /** 驿站/柜名 */
+    val station: String,
+    /** 货架号 / 区号 / 柜号 */
+    val cabinet: String? = null,
+    /** 运单尾号，用于同柜多件区分 */
+    val trackingTail: String? = null,
+    /** 快递公司 */
+    val courier: String? = null,
+    val address: String? = null,
+    /** 通知来源包名（仅用于展示角标与排查） */
+    val sourcePkg: String,
+    /** 通知 postTime / 解析时间 */
+    val receivedAt: Long,
+    /** 0=待取 1=已取 2=已归档 3=疑似待确认 */
+    val status: Int = STATUS_PENDING,
+    /** 解析置信度 0..1 */
+    val confidence: Float = 1f,
+    /** sha256(code + station + 当天日期 + trackingTail) */
+    val dedupeKey: String,
+    /** 通知文本规范化后的哈希，绝不存原文 */
+    val rawHash: String,
+    val note: String? = null
+) {
+    val isPending: Boolean get() = status == STATUS_PENDING
+    val isUncertain: Boolean get() = status == STATUS_UNCERTAIN
+
+    companion object {
+        const val STATUS_PENDING = 0
+        const val STATUS_TAKEN = 1
+        const val STATUS_ARCHIVED = 2
+        const val STATUS_UNCERTAIN = 3
+    }
+}

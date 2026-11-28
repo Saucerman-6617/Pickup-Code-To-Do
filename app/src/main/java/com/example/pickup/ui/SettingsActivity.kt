@@ -1,0 +1,338 @@
+package com.example.pickup.ui
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.List
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.pickup.data.AppSettings
+import com.example.pickup.data.PickupRepository
+import com.example.pickup.parse.UserRuleStore
+import com.example.pickup.ui.theme.pickupColors
+import com.example.pickup.ui.theme.PickupTheme
+import com.example.pickup.ui.theme.ThemeMode
+import com.example.pickup.ui.theme.applyThemeMode
+import com.example.pickup.ui.theme.configureEdgeToEdge
+import com.example.pickup.widget.WidgetRefresher
+import kotlinx.coroutines.launch
+
+class SettingsActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val settings = AppSettings.get(this)
+        applyThemeMode(settings.themeMode)
+        configureEdgeToEdge(window, this, settings.themeMode)
+        setContent { PickupTheme { SettingsScreen(onBack = { finish() }) } }
+    }
+}
+
+@Composable
+private fun SettingsScreen(onBack: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings = remember { AppSettings.get(context) }
+
+    var autoArchive by remember { mutableStateOf(settings.autoArchiveTaken) }
+    var purgeDays by remember { mutableIntStateOf(settings.autoPurgeDays) }
+    var themeMode by remember { mutableIntStateOf(settings.themeMode) }
+    var showTaken by remember { mutableStateOf(settings.widgetShowTaken) }
+    var showUncertain by remember { mutableStateOf(settings.widgetShowUncertain) }
+
+    var showPurgeDialog by remember { mutableStateOf(false) }
+    var showThemeDialog by remember { mutableStateOf(false) }
+    var showClearDialog by remember { mutableStateOf(false) }
+    var showPrivacy by remember { mutableStateOf(false) }
+    var showStatus by remember { mutableStateOf(false) }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding()
+    ) {
+        PickupTopBar(title = "设置", onBack = onBack)
+
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .verticalScroll(rememberScrollState())
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp)
+        ) {
+            SectionLabel("外观", Modifier.padding(start = 4.dp))
+            CardSurface {
+                ValueRow(
+                    title = "主题风格",
+                    value = themeModeLabel(themeMode),
+                    onClick = { showThemeDialog = true }
+                )
+            }
+
+            SectionLabel("数据管理", Modifier.padding(start = 4.dp, top = 18.dp))
+            CardSurface {
+                SwitchRow(
+                    title = "自动归档已取包裹",
+                    subtitle = "7天后自动归档",
+                    checked = autoArchive,
+                    onCheckedChange = {
+                        autoArchive = it
+                        settings.autoArchiveTaken = it
+                    }
+                )
+                RowDivider()
+                ValueRow(
+                    title = "自动清理归档数据",
+                    value = if (purgeDays <= 0) "永不" else "${purgeDays}天",
+                    onClick = { showPurgeDialog = true }
+                )
+                RowDivider()
+                DangerRow(title = "清空全部本地数据", onClick = { showClearDialog = true })
+            }
+
+            SectionLabel("小组件", Modifier.padding(start = 4.dp, top = 18.dp))
+            CardSurface {
+                SwitchRow(
+                    title = "显示疑似待确认",
+                    checked = showUncertain,
+                    onCheckedChange = {
+                        showUncertain = it
+                        settings.widgetShowUncertain = it
+                        WidgetRefresher.refresh(context)
+                    }
+                )
+                RowDivider()
+                SwitchRow(
+                    title = "显示已取包裹",
+                    checked = showTaken,
+                    onCheckedChange = {
+                        showTaken = it
+                        settings.widgetShowTaken = it
+                        WidgetRefresher.refresh(context)
+                    }
+                )
+            }
+
+            SectionLabel("工具", Modifier.padding(start = 4.dp, top = 18.dp))
+            CardSurface {
+                IconSettingRow(Icons.Filled.Refresh, "权限运行自检") { showStatus = true }
+                RowDivider()
+                IconSettingRow(Icons.Filled.List, "解析规则管理") {
+                    context.startActivity(android.content.Intent(context, RuleManageActivity::class.java))
+                }
+            }
+
+            SectionLabel("关于", Modifier.padding(start = 4.dp, top = 18.dp))
+            CardSurface {
+                IconSettingRow(Icons.Filled.CheckCircle, "隐私政策", trailingChevron = true) { showPrivacy = true }
+                RowDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 18.dp, vertical = 15.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconCircle(Icons.Filled.Info)
+                    Spacer(Modifier.size(12.dp))
+                    Text("版本号", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
+                    Text("1.1.0", fontSize = 15.sp, color = pickupColors().inkTertiary)
+                }
+            }
+            Spacer(Modifier.height(28.dp))
+        }
+    }
+
+    if (showThemeDialog) {
+        ChoiceDialog(
+            title = "主题风格",
+            options = listOf(
+                ThemeMode.FOLLOW_SYSTEM to "跟随系统",
+                ThemeMode.LIGHT to "浅色",
+                ThemeMode.DARK to "深色"
+            ),
+            selected = themeMode,
+            onDismiss = { showThemeDialog = false },
+            onSelect = {
+                themeMode = it
+                settings.themeMode = it
+                showThemeDialog = false
+                applyThemeMode(it)
+                (context as? SettingsActivity)?.recreate()
+            }
+        )
+    }
+
+    if (showPurgeDialog) {
+        ChoiceDialog(
+            title = "自动清理归档数据",
+            options = listOf(30 to "30天", 90 to "90天", 0 to "永不自动清理"),
+            selected = purgeDays,
+            onDismiss = { showPurgeDialog = false },
+            onSelect = {
+                purgeDays = it
+                settings.autoPurgeDays = it
+                showPurgeDialog = false
+            }
+        )
+    }
+
+    if (showClearDialog) {
+        UiDialog(onDismiss = { showClearDialog = false }) {
+            Text("清空全部本地数据", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "将删除全部取件码条目与自定义规则，操作不可撤销。",
+                fontSize = 14.sp,
+                color = pickupColors().inkTertiary,
+                lineHeight = 21.sp
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { showClearDialog = false })
+                PrimaryButton("清空", modifier = Modifier.weight(1f), onClick = {
+                    showClearDialog = false
+                    scope.launch {
+                        PickupRepository.clearAll(context)
+                        UserRuleStore(context).save(emptyList())
+                        context.toast("已清空全部本地数据")
+                    }
+                })
+            }
+        }
+    }
+
+    if (showPrivacy) PrivacyPolicyDialog { showPrivacy = false }
+    if (showStatus) ListenerStatusDialog { showStatus = false }
+}
+
+private fun themeModeLabel(mode: Int): String = when (mode) {
+    ThemeMode.LIGHT -> "浅色"
+    ThemeMode.DARK -> "深色"
+    else -> "跟随系统"
+}
+
+@Composable
+private fun IconSettingRow(
+    icon: ImageVector,
+    title: String,
+    trailingChevron: Boolean = false,
+    onClick: () -> Unit
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconCircle(icon)
+        Spacer(Modifier.size(12.dp))
+        Text(title, fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
+        if (trailingChevron) {
+            Text("›", fontSize = 18.sp, color = inkTertiary)
+        }
+    }
+}
+
+@Composable
+private fun IconCircle(icon: ImageVector) {
+    Box(
+        modifier = Modifier
+            .size(24.dp)
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+    }
+}
+
+@Composable
+private fun ChoiceDialog(
+    title: String,
+    options: List<Pair<Int, String>>,
+    selected: Int,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+    val lineGray = MaterialTheme.colorScheme.outline
+    UiDialog(onDismiss = onDismiss) {
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = ink)
+        Spacer(Modifier.height(10.dp))
+        options.forEach { (value, label) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    label,
+                    fontSize = 16.sp,
+                    color = if (value == selected) brandBlue else ink,
+                    modifier = Modifier.weight(1f)
+                )
+                if (value == selected) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = brandBlue, modifier = Modifier.size(20.dp))
+                }
+            }
+            HorizontalDivider(color = lineGray)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "取消",
+            fontSize = 14.sp,
+            color = inkTertiary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onDismiss() }
+                .padding(vertical = 8.dp),
+            textAlign = TextAlign.Center
+        )
+    }
+}

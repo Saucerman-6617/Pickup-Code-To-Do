@@ -1,0 +1,487 @@
+package com.example.pickup.ui
+
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.pickup.capture.ListenerHealth
+import com.example.pickup.data.AppSettings
+import com.example.pickup.ui.theme.pickupColors
+import com.example.pickup.util.TimeText
+
+fun Context.toast(message: String) {
+    Toast.makeText(this, message, Toast.LENGTH_SHORT).show()
+}
+
+@Composable
+fun PageColumn(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background)
+            .statusBarsPadding(),
+        content = content
+    )
+}
+
+@Composable
+fun PickupTopBar(
+    title: String,
+    onBack: (() -> Unit)? = null,
+    actions: @Composable RowScope.() -> Unit = {}
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(56.dp)
+    ) {
+        if (onBack != null) {
+            IconButton(
+                onClick = onBack,
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .padding(start = 4.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回",
+                    tint = ink
+                )
+            }
+        }
+        Text(
+            text = title,
+            fontSize = 17.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = ink,
+            modifier = Modifier.align(Alignment.Center)
+        )
+        Row(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .padding(end = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            content = actions
+        )
+    }
+}
+
+@Composable
+fun PrimaryButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    onClick: () -> Unit
+) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = RoundedCornerShape(50),
+        color = if (enabled) brandBlue else brandBlue.copy(alpha = 0.4f),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(text, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+fun OutlineButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = Color.Transparent,
+        border = androidx.compose.foundation.BorderStroke(1.dp, brandBlue.copy(alpha = 0.55f)),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(50.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(text, color = brandBlue, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+@Composable
+fun SectionLabel(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        color = pickupColors().inkTertiary,
+        modifier = modifier.padding(horizontal = 4.dp, vertical = 8.dp)
+    )
+}
+
+@Composable
+fun CardSurface(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxWidth()
+    ) {
+        Column(content = content)
+    }
+}
+
+@Composable
+fun FormField(
+    label: String,
+    value: String,
+    onValueChange: (String) -> Unit,
+    keyboardType: KeyboardType = KeyboardType.Text,
+    placeholder: String = ""
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+    val brandBlue = MaterialTheme.colorScheme.primary
+    BasicTextField(
+        value = value,
+        onValueChange = onValueChange,
+        singleLine = true,
+        textStyle = TextStyle(fontSize = 18.sp, color = ink, fontWeight = FontWeight.Medium),
+        cursorBrush = SolidColor(brandBlue),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = keyboardType,
+            imeAction = ImeAction.Next
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 12.dp),
+        decorationBox = { inner ->
+            Column {
+                Text(label, fontSize = 13.sp, color = inkTertiary)
+                Spacer(Modifier.height(6.dp))
+                Box {
+                    if (value.isEmpty() && placeholder.isNotEmpty()) {
+                        Text(placeholder, fontSize = 18.sp, color = inkTertiary.copy(alpha = 0.7f))
+                    }
+                    inner()
+                }
+            }
+        }
+    )
+}
+
+@Composable
+fun SettingRow(
+    title: String,
+    subtitle: String? = null,
+    onClick: (() -> Unit)? = null,
+    trailing: @Composable () -> Unit = {}
+) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 16.sp, color = ink)
+            if (subtitle != null) {
+                Text(subtitle, fontSize = 13.sp, color = inkTertiary, modifier = Modifier.padding(top = 3.dp))
+            }
+        }
+        trailing()
+    }
+}
+
+@Composable
+fun SwitchRow(
+    title: String,
+    subtitle: String? = null,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val uncheckedTrack = MaterialTheme.colorScheme.surfaceVariant
+    SettingRow(title = title, subtitle = subtitle) {
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = brandBlue,
+                uncheckedThumbColor = Color.White,
+                uncheckedTrackColor = uncheckedTrack,
+                uncheckedBorderColor = Color.Transparent
+            )
+        )
+    }
+}
+
+@Composable
+fun ValueRow(title: String, value: String, onClick: () -> Unit) {
+    val inkTertiary = pickupColors().inkTertiary
+    SettingRow(title = title, onClick = onClick) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(value, fontSize = 15.sp, color = inkTertiary)
+            Spacer(Modifier.width(4.dp))
+            Text("›", fontSize = 18.sp, color = inkTertiary)
+        }
+    }
+}
+
+@Composable
+fun DangerRow(title: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(horizontal = 18.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(title, fontSize = 16.sp, color = MaterialTheme.colorScheme.error)
+    }
+}
+
+@Composable
+fun RowDivider(startPadding: Int = 18) {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outline,
+        thickness = 1.dp,
+        modifier = Modifier.padding(start = startPadding.dp)
+    )
+}
+
+/** 圆形小图标 + 文案，用于引导页与设置页 */
+@Composable
+fun IconBullet(text: String, icon: ImageVector, modifier: Modifier = Modifier) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val surfaceVariant = MaterialTheme.colorScheme.surfaceVariant
+    val ink = MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(surfaceVariant.copy(alpha = 0.65f))
+            .padding(horizontal = 18.dp, vertical = 16.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(28.dp)
+                .clip(CircleShape)
+                .background(brandBlue.copy(alpha = 0.13f)),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(icon, contentDescription = null, tint = brandBlue, modifier = Modifier.size(17.dp))
+        }
+        Spacer(Modifier.width(12.dp))
+        Text(text, fontSize = 15.sp, color = ink)
+    }
+}
+
+@Composable
+fun EmptyHint(text: String, modifier: Modifier = Modifier) {
+    val inkTertiary = pickupColors().inkTertiary
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .fillMaxHeight(),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, fontSize = 14.sp, color = inkTertiary, textAlign = TextAlign.Center)
+    }
+}
+
+@Composable
+fun UiDialog(
+    onDismiss: () -> Unit,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(22.dp)
+                    .verticalScroll(rememberScrollState()),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+fun PrivacyPolicyDialog(onDismiss: () -> Unit) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    UiDialog(onDismiss = onDismiss) {
+        Text("隐私政策", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+        Spacer(Modifier.height(12.dp))
+        Text(PrivacyPolicy.TEXT, fontSize = 13.sp, color = inkSecondary, lineHeight = 22.sp)
+        Spacer(Modifier.height(18.dp))
+        PrimaryButton(text = "我知道了", onClick = onDismiss)
+    }
+}
+
+@Composable
+fun ListenerStatusDialog(onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val enabled = ListenerHealth.isEnabled(context)
+    val settings = AppSettings.get(context)
+    val battery = ListenerHealth.isBatteryUnrestricted(context)
+    UiDialog(onDismiss = onDismiss) {
+        val ink = MaterialTheme.colorScheme.onSurface
+        val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+        val inkTertiary = pickupColors().inkTertiary
+        val brandBlue = MaterialTheme.colorScheme.primary
+        val dangerRed = MaterialTheme.colorScheme.error
+        Text("运行状态自检", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = ink)
+        Spacer(Modifier.height(6.dp))
+        Text("以下状态均在本机检测，不会上传", fontSize = 12.sp, color = inkTertiary)
+        Spacer(Modifier.height(14.dp))
+        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", enabled)
+        StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", settings.lastConnectedAt > 0)
+        StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", battery)
+        StatusRow("最近采集", if (settings.lastCollectAt > 0) TimeText.relative(settings.lastCollectAt) else "暂无记录", settings.lastCollectAt > 0)
+        Spacer(Modifier.height(12.dp))
+        Text(
+            "若显示已允许但未绑定，可在系统设置中把「通知使用权」关闭再开启一次；国产 ROM 还需允许自启动并关闭省电限制。",
+            fontSize = 12.sp,
+            color = inkSecondary,
+            lineHeight = 19.sp
+        )
+        Spacer(Modifier.height(18.dp))
+        Text(
+            "重新绑定监听",
+            fontSize = 14.sp,
+            color = brandBlue,
+            modifier = Modifier
+                .align(Alignment.End)
+                .clickable {
+                    ListenerHealth.rebind(context)
+                    context.toast("已请求重新绑定")
+                }
+                .padding(vertical = 6.dp, horizontal = 4.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+        PrimaryButton("去系统设置", onClick = {
+            ListenerHealth.openSettings(context)
+            onDismiss()
+        })
+    }
+}
+
+@Composable
+private fun StatusRow(label: String, value: String, positive: Boolean) {
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val dangerRed = MaterialTheme.colorScheme.error
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(label, fontSize = 14.sp, color = inkSecondary, modifier = Modifier.width(92.dp))
+        Text(
+            value,
+            fontSize = 14.sp,
+            color = if (positive) brandBlue else dangerRed,
+            modifier = Modifier.weight(1f)
+        )
+    }
+    HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+}
+
+object PrivacyPolicy {    val TEXT = """
+        取件码待办（以下简称"本应用"）只做一件事：把本机收到的快递取件通知，在本机解析成取件码待办。本应用不联网、没有账号体系、不接入任何第三方统计或推送 SDK。
+
+        一、收集的信息种类
+        仅限通知标题、通知正文（且必须命中快递取件关键词）、通知来源包名与通知时间。
+
+        二、收集目的
+        生成取件码待办条目，并展示在应用内列表与桌面小组件中。
+
+        三、收集方式
+        通过系统"通知使用权"（NotificationListenerService）在本机回调读取，使用本机正则规则解析；不读取短信、不读取聊天内容、不读取验证码。
+
+        四、存储
+        结构化结果保存在本机应用私有目录的数据库中；通知原文不保存，只保存规范化文本的 SHA-256 哈希用于去重。所有数据不上传服务器。
+
+        五、保存期限
+        已取条目默认 7 天后自动归档；已取/已归档条目默认 30 天后自动清除，用户可在设置中调整为更长期限或永不自动清除。待取条目不会因到期被静默删除。
+
+        六、权限调用频度
+        仅在系统推送新通知时触发，无定时轮询、无后台常驻前台服务。
+
+        七、用户权利
+        可在应用内查阅、修改、删除任意条目；可在设置页"清空全部本地数据"一键删除全部数据；可在系统设置中关闭通知使用权以撤回授权；卸载应用即销毁全部数据。
+
+        八、第三方 SDK
+        无。
+
+        九、未成年人
+        本应用不面向未成年人单独提供服务，不收集任何身份信息。
+
+        十、联系方式与生效日期
+        如有疑问，可通过应用商店页面的开发者联系方式与我们联系。本政策自应用发布之日起生效。
+    """.trimIndent()
+}
