@@ -418,9 +418,17 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text("以下状态均在本机检测，不会上传", fontSize = 12.sp, color = inkTertiary)
         Spacer(Modifier.height(14.dp))
-        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", StatusPos.POS)
-        StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", if (settings.lastConnectedAt > 0) StatusPos.POS else StatusPos.NEG)
-        StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG)
+        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", StatusPos.POS, "去设置") { ListenerHealth.openSettings(context) }
+        StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", if (settings.lastConnectedAt > 0) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
+        StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG, "去设置") {
+            runCatching {
+                context.startActivity(
+                    android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        .setData(android.net.Uri.parse("package:${context.packageName}"))
+                        .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
+                )
+            }
+        }
         StatusRow(
             "自启动权限",
             when (autoStart) {
@@ -432,8 +440,9 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
                 ListenerHealth.AutoStart.ENABLED -> StatusPos.POS
                 ListenerHealth.AutoStart.DISABLED -> StatusPos.NEG
                 ListenerHealth.AutoStart.UNKNOWN -> StatusPos.NEUTRAL
-            }
-        )
+            },
+            "去设置"
+        ) { ListenerHealth.openAutoStartSettings(context) }
         StatusRow("最近采集", if (settings.lastCollectAt > 0) TimeText.relative(settings.lastCollectAt) else "暂无记录", if (settings.lastCollectAt > 0) StatusPos.POS else StatusPos.NEG)
         Spacer(Modifier.height(8.dp))
         Text(
@@ -442,45 +451,19 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
             color = inkSecondary,
             lineHeight = 19.sp
         )
-        Spacer(Modifier.height(16.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Text(
-                "重新绑定监听",
-                fontSize = 14.sp,
-                color = brandBlue,
-                modifier = Modifier
-                    .clickable {
-                        ListenerHealth.rebind(context)
-                        context.toast("已请求重新绑定")
-                    }
-                    .padding(vertical = 6.dp, horizontal = 4.dp)
-            )
-            Text(
-                "自启动设置",
-                fontSize = 14.sp,
-                color = brandBlue,
-                modifier = Modifier
-                    .clickable {
-                        ListenerHealth.openAutoStartSettings(context)
-                    }
-                    .padding(vertical = 6.dp, horizontal = 4.dp)
-            )
-        }
-        Spacer(Modifier.height(8.dp))
-        PrimaryButton("去系统设置", onClick = {
-            ListenerHealth.openSettings(context)
-            onDismiss()
-        })
     }
 }
 
 private enum class StatusPos { POS, NEG, NEUTRAL }
 
 @Composable
-private fun StatusRow(label: String, value: String, pos: StatusPos) {
+private fun StatusRow(
+    label: String,
+    value: String,
+    pos: StatusPos,
+    actionLabel: String? = null,
+    onAction: (() -> Unit)? = null
+) {
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val brandBlue = MaterialTheme.colorScheme.primary
     val dangerRed = MaterialTheme.colorScheme.error
@@ -501,6 +484,16 @@ private fun StatusRow(label: String, value: String, pos: StatusPos) {
             },
             modifier = Modifier.weight(1f)
         )
+        if (actionLabel != null && onAction != null) {
+            Text(
+                actionLabel,
+                fontSize = 14.sp,
+                color = brandBlue,
+                modifier = Modifier
+                    .clickable { onAction() }
+                    .padding(vertical = 4.dp, horizontal = 4.dp)
+            )
+        }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
 }
