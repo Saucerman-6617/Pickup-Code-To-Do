@@ -108,6 +108,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 ValueRow(
                     title = "主题风格",
                     value = themeModeLabel(themeMode),
+                    painter = painterResource(R.drawable.ic_theme),
                     onClick = { showThemeDialog = true }
                 )
             }
@@ -117,6 +118,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 SwitchRow(
                     title = "自动归档已取包裹",
                     subtitle = "7天后自动归档",
+                    painter = painterResource(R.drawable.ic_archive),
                     checked = autoArchive,
                     onCheckedChange = {
                         autoArchive = it
@@ -127,10 +129,15 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 ValueRow(
                     title = "自动清理归档数据",
                     value = if (purgeDays <= 0) "永不" else "${purgeDays}天",
+                    painter = painterResource(R.drawable.ic_purge),
                     onClick = { showPurgeDialog = true }
                 )
                 RowDivider()
-                DangerRow(title = "清空全部本地数据", onClick = { showClearDialog = true })
+                DangerRow(
+                    title = "清空全部本地数据",
+                    painter = painterResource(R.drawable.ic_clear),
+                    onClick = { showClearDialog = true }
+                )
             }
 
             SectionLabel("小组件", Modifier.padding(start = 4.dp, top = 18.dp))
@@ -141,6 +148,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 RowDivider()
                 SwitchRow(
                     title = "显示疑似待确认",
+                    painter = painterResource(R.drawable.ic_question),
                     checked = showUncertain,
                     onCheckedChange = {
                         showUncertain = it
@@ -151,6 +159,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 RowDivider()
                 SwitchRow(
                     title = "显示已取包裹",
+                    painter = painterResource(R.drawable.ic_check),
                     checked = showTaken,
                     onCheckedChange = {
                         showTaken = it

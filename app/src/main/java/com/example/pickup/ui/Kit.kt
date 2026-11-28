@@ -235,6 +235,8 @@ fun FormField(
 fun SettingRow(
     title: String,
     subtitle: String? = null,
+    painter: androidx.compose.ui.graphics.painter.Painter? = null,
+    iconTint: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
     onClick: (() -> Unit)? = null,
     trailing: @Composable () -> Unit = {}
 ) {
@@ -247,6 +249,21 @@ fun SettingRow(
             .padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (painter != null) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    painter = painter, contentDescription = null,
+                    tint = iconTint, modifier = Modifier.size(15.dp)
+                )
+            }
+            Spacer(Modifier.size(12.dp))
+        }
         Column(Modifier.weight(1f)) {
             Text(title, fontSize = 16.sp, color = ink)
             if (subtitle != null) {
@@ -261,12 +278,13 @@ fun SettingRow(
 fun SwitchRow(
     title: String,
     subtitle: String? = null,
+    painter: androidx.compose.ui.graphics.painter.Painter? = null,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
     val brandBlue = MaterialTheme.colorScheme.primary
     val uncheckedTrack = MaterialTheme.colorScheme.surfaceVariant
-    SettingRow(title = title, subtitle = subtitle) {
+    SettingRow(title = title, subtitle = subtitle, painter = painter) {
         Switch(
             checked = checked,
             onCheckedChange = onCheckedChange,
@@ -282,9 +300,14 @@ fun SwitchRow(
 }
 
 @Composable
-fun ValueRow(title: String, value: String, onClick: () -> Unit) {
+fun ValueRow(
+    title: String,
+    value: String,
+    painter: androidx.compose.ui.graphics.painter.Painter? = null,
+    onClick: () -> Unit
+) {
     val inkTertiary = pickupColors().inkTertiary
-    SettingRow(title = title, onClick = onClick) {
+    SettingRow(title = title, painter = painter, onClick = onClick) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(value, fontSize = 15.sp, color = inkTertiary)
             Spacer(Modifier.width(4.dp))
@@ -294,7 +317,11 @@ fun ValueRow(title: String, value: String, onClick: () -> Unit) {
 }
 
 @Composable
-fun DangerRow(title: String, onClick: () -> Unit) {
+fun DangerRow(
+    title: String,
+    painter: androidx.compose.ui.graphics.painter.Painter? = null,
+    onClick: () -> Unit
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -302,6 +329,22 @@ fun DangerRow(title: String, onClick: () -> Unit) {
             .padding(horizontal = 18.dp, vertical = 15.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        if (painter != null) {
+            Box(
+                modifier = Modifier
+                    .size(24.dp)
+                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                contentAlignment = Alignment.Center
+            ) {
+                androidx.compose.material3.Icon(
+                    painter = painter, contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(15.dp)
+                )
+            }
+            Spacer(Modifier.size(12.dp))
+        }
         Text(title, fontSize = 16.sp, color = MaterialTheme.colorScheme.error)
     }
 }
