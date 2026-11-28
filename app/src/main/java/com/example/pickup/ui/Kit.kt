@@ -407,6 +407,7 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
     val enabled = ListenerHealth.isEnabled(context)
     val settings = AppSettings.get(context)
     val battery = ListenerHealth.isBatteryUnrestricted(context)
+    val autoStart = ListenerHealth.checkAutoStart(context)
     UiDialog(onDismiss = onDismiss) {
         val ink = MaterialTheme.colorScheme.onSurface
         val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -417,30 +418,57 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         Spacer(Modifier.height(6.dp))
         Text("以下状态均在本机检测，不会上传", fontSize = 12.sp, color = inkTertiary)
         Spacer(Modifier.height(14.dp))
-        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", enabled)
-        StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", settings.lastConnectedAt > 0)
-        StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", battery)
-        StatusRow("最近采集", if (settings.lastCollectAt > 0) TimeText.relative(settings.lastCollectAt) else "暂无记录", settings.lastCollectAt > 0)
-        Spacer(Modifier.height(12.dp))
+        StatusRow("通知使用权", if (enabled) "已开启" else "未开启", StatusPos.POS)
+        StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", if (settings.lastConnectedAt > 0) StatusPos.POS else StatusPos.NEG)
+        StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG)
+        StatusRow(
+            "自启动权限",
+            when (autoStart) {
+                ListenerHealth.AutoStart.ENABLED -> "已允许"
+                ListenerHealth.AutoStart.DISABLED -> "已禁止"
+                ListenerHealth.AutoStart.UNKNOWN -> "无法检测，请手动确认"
+            },
+            when (autoStart) {
+                ListenerHealth.AutoStart.ENABLED -> StatusPos.POS
+                ListenerHealth.AutoStart.DISABLED -> StatusPos.NEG
+                ListenerHealth.AutoStart.UNKNOWN -> StatusPos.NEUTRAL
+            }
+        )
+        StatusRow("最近采集", if (settings.lastCollectAt > 0) TimeText.relative(settings.lastCollectAt) else "暂无记录", if (settings.lastCollectAt > 0) StatusPos.POS else StatusPos.NEG)
+        Spacer(Modifier.height(8.dp))
         Text(
             "若显示已允许但未绑定，可在系统设置中把「通知使用权」关闭再开启一次；国产 ROM 还需允许自启动并关闭省电限制。",
             fontSize = 12.sp,
             color = inkSecondary,
             lineHeight = 19.sp
         )
-        Spacer(Modifier.height(18.dp))
-        Text(
-            "重新绑定监听",
-            fontSize = 14.sp,
-            color = brandBlue,
-            modifier = Modifier
-                .align(Alignment.End)
-                .clickable {
-                    ListenerHealth.rebind(context)
-                    context.toast("已请求重新绑定")
-                }
-                .padding(vertical = 6.dp, horizontal = 4.dp)
-        )
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                "重新绑定监听",
+                fontSize = 14.sp,
+                color = brandBlue,
+                modifier = Modifier
+                    .clickable {
+                        ListenerHealth.rebind(context)
+                        context.toast("已请求重新绑定")
+                    }
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+            )
+            Text(
+                "自启动设置",
+                fontSize = 14.sp,
+                color = brandBlue,
+                modifier = Modifier
+                    .clickable {
+                        ListenerHealth.openAutoStartSettings(context)
+                    }
+                    .padding(vertical = 6.dp, horizontal = 4.dp)
+            )
+        }
         Spacer(Modifier.height(8.dp))
         PrimaryButton("去系统设置", onClick = {
             ListenerHealth.openSettings(context)
@@ -449,8 +477,10 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
     }
 }
 
+private enum class StatusPos { POS, NEG, NEUTRAL }
+
 @Composable
-private fun StatusRow(label: String, value: String, positive: Boolean) {
+private fun StatusRow(label: String, value: String, pos: StatusPos) {
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val brandBlue = MaterialTheme.colorScheme.primary
     val dangerRed = MaterialTheme.colorScheme.error
@@ -464,7 +494,11 @@ private fun StatusRow(label: String, value: String, positive: Boolean) {
         Text(
             value,
             fontSize = 14.sp,
-            color = if (positive) brandBlue else dangerRed,
+            color = when (pos) {
+                StatusPos.POS -> brandBlue
+                StatusPos.NEG -> dangerRed
+                StatusPos.NEUTRAL -> inkSecondary
+            },
             modifier = Modifier.weight(1f)
         )
     }

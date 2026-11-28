@@ -49,6 +49,11 @@ class AppSettings private constructor(context: Context) {
         get() = sp.getLong(KEY_LAST_ASK, 0L)
         set(value) = sp.edit().putLong(KEY_LAST_ASK, value).apply()
 
+    /** 上次记录的开机 elapsedRealtime，用于自启动检测 */
+    var bootElapsedAt: Long
+        get() = sp.getLong(KEY_BOOT_ELAPSED, 0L)
+        set(value) = sp.edit().putLong(KEY_BOOT_ELAPSED, value).apply()
+
     fun clearAll() {
         val keep = introShown
         sp.edit().clear().apply()
@@ -65,6 +70,7 @@ class AppSettings private constructor(context: Context) {
         private const val KEY_LAST_COLLECT = "last_collect"
         private const val KEY_LAST_CONNECTED = "last_connected"
         private const val KEY_LAST_ASK = "last_ask"
+        private const val KEY_BOOT_ELAPSED = "boot_elapsed"
 
         @Volatile
         private var instance: AppSettings? = null
