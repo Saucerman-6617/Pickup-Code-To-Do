@@ -29,6 +29,13 @@ interface PickupDao {
     @Query("SELECT * FROM pickup_items WHERE dedupeKey = :key LIMIT 1")
     suspend fun findByDedupeKey(key: String): PickupItem?
 
+    /** 同一天内同取件码的记录，用于「同码不重复入库 / 信息更全时覆盖」校验 */
+    @Query(
+        "SELECT * FROM pickup_items WHERE code = :code AND receivedAt BETWEEN :from AND :to " +
+            "ORDER BY receivedAt DESC"
+    )
+    suspend fun findByCodeWithin(code: String, from: Long, to: Long): List<PickupItem>
+
     @Query("SELECT MAX(receivedAt) FROM pickup_items")
     suspend fun latestReceivedAt(): Long?
 

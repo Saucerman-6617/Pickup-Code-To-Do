@@ -3,6 +3,7 @@ package com.example.pickup.data
 import android.content.Context
 import com.example.pickup.capture.NotificationText
 import com.example.pickup.parse.ParseResult
+import com.example.pickup.parse.PickupParser
 import com.example.pickup.util.Hash
 import com.example.pickup.widget.WidgetRefresher
 import java.time.Instant
@@ -25,6 +26,19 @@ object PickupRepository {
 
     suspend fun insertIfAbsent(context: Context, parsed: ParseResult, text: NotificationText): Boolean {
         if (parsed.confidence < 0.6f) return false
+        val dao = dao(context)
+        val zone = ZoneId.systemDefault()
+        // 入库前校验：同一天内相同取件码只保留一条
+        val from = startOfDay(text.postTime, zone)
+        val to = from + TimeUnit.DAYS.toMillis(1) - 1
+        val existing = dao.findByCodeWithin(parsed.code.trim(), from, to)
+        if (existing.isNotEmpty()) {
+            // 已有同码记录：信息更全时用新解析结果覆盖原记录（状态保持不变），否则不生成
+            val merged = mergeIfRicher(existing.first(), parsed, text, zone) ?: return false
+            dao.update(merged)
+            AppSettings.get(context).lastCollectAt = System.currentTimeMillis()
+            return true
+        }
         val status = if (parsed.confidence >= 0.8f) {
             PickupItem.STATUS_PENDING
         } else {
@@ -43,12 +57,54 @@ object PickupRepository {
             dedupeKey = dedupeKey(parsed.code, parsed.station, parsed.trackingTail, text.postTime),
             rawHash = Hash.sha256(text.merged.trim())
         )
-        val id = dao(context).insert(item)
+        val id = dao.insert(item)
         if (id > 0) {
             AppSettings.get(context).lastCollectAt = System.currentTimeMillis()
         }
         return id > 0
     }
+
+    /**
+     * 同码记录合并：新解析结果逐字段补齐，驿站优先采用已知的新值。
+     * 若合并没有带来任何新信息则返回 null（表示不生成新记录）。
+     */
+    internal fun mergeIfRicher(
+        existing: PickupItem,
+        parsed: ParseResult,
+        text: NotificationText,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): PickupItem? {
+        val station = if (parsed.station != PickupParser.UNKNOWN_STATION) parsed.station else existing.station
+        val cabinet = parsed.cabinet ?: existing.cabinet
+        val tail = parsed.trackingTail ?: existing.trackingTail
+        val courier = parsed.courier ?: existing.courier
+        if (completeness(courier, cabinet, tail, station) <=
+            completeness(existing.courier, existing.cabinet, existing.trackingTail, existing.station)
+        ) {
+            return null
+        }
+        return existing.copy(
+            code = parsed.code,
+            station = station,
+            cabinet = cabinet,
+            trackingTail = tail,
+            courier = courier,
+            sourcePkg = text.pkg.ifBlank { existing.sourcePkg },
+            confidence = maxOf(existing.confidence, parsed.confidence),
+            dedupeKey = dedupeKey(parsed.code, station, tail, existing.receivedAt, zone),
+            rawHash = Hash.sha256(text.merged.trim())
+        )
+    }
+
+    /** 信息完整度：快递公司 / 柜号 / 运单尾号 / 已知驿站 各计 1 分 */
+    private fun completeness(courier: String?, cabinet: String?, tail: String?, station: String): Int =
+        (if (!courier.isNullOrBlank()) 1 else 0) +
+            (if (!cabinet.isNullOrBlank()) 1 else 0) +
+            (if (!tail.isNullOrBlank()) 1 else 0) +
+            (if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) 1 else 0)
+
+    private fun startOfDay(at: Long, zone: ZoneId): Long =
+        Instant.ofEpochMilli(at).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
 
     /** 手动新增，返回 false 表示重复 */
     suspend fun addManual(

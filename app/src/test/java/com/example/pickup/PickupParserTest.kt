@@ -3,6 +3,7 @@ package com.example.pickup
 import com.example.pickup.capture.NotificationText
 import com.example.pickup.capture.SourceFilter
 import com.example.pickup.capture.isRedacted
+import com.example.pickup.data.PickupItem
 import com.example.pickup.data.PickupRepository
 import com.example.pickup.parse.PickupParser
 import com.example.pickup.util.DisplayText
@@ -168,5 +169,55 @@ class PickupParserTest {
         assertEquals("幸福小区南门驿站", result.station)
         assertTrue(result.confidence >= 0.8f)
         assertEquals("Y01", com.example.pickup.parse.RuleSet.builtinRules().first().first)
+    }
+
+    @Test
+    fun t18_pinduoduoFourSegmentCode() {
+        val raw = "您的商品已存放至驿加易代收点，请凭取件码（4-5-4-6729）及时取件，今日共1个快递待取。"
+        val text = NotificationText(raw)
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        val result = PickupParser.parse(text)!!
+        assertEquals("4-5-4-6729", result.code)
+    }
+
+    @Test
+    fun t19_fourSegmentCodeWithoutLabel() {
+        val text = NotificationText("4-5-4-6729 请及时取件")
+        assertTrue(SourceFilter.isPickupCandidate(text))
+        assertEquals("4-5-4-6729", PickupParser.parse(text)!!.code)
+    }
+
+    @Test
+    fun t20_duplicateCodeMergedWhenRicher() {
+        val appText = NotificationText("您有1个包裹待取，取件码 4-5-4-6729", postTime = 1_764_000_000_000L)
+        val appParsed = PickupParser.parse(appText)!!
+        val existing = PickupItem(
+            id = 7L,
+            code = appParsed.code,
+            station = appParsed.station,
+            cabinet = appParsed.cabinet,
+            trackingTail = appParsed.trackingTail,
+            courier = appParsed.courier,
+            sourcePkg = "com.xunmeng.pinduoduo",
+            receivedAt = appText.postTime,
+            status = PickupItem.STATUS_TAKEN,
+            confidence = appParsed.confidence,
+            dedupeKey = "k",
+            rawHash = "h"
+        )
+        // 同样信息再次到达：不生成、不覆盖
+        assertNull(PickupRepository.mergeIfRicher(existing, appParsed, appText))
+
+        // 短信带快递公司，信息更全：覆盖旧记录，保留 id 与状态
+        val smsText = NotificationText(
+            "【中通】您的包裹已存放至幸福小区驿站，请凭取件码 4-5-4-6729 及时取件",
+            postTime = appText.postTime + 60_000L
+        )
+        val smsParsed = PickupParser.parse(smsText)!!
+        assertEquals("中通", smsParsed.courier)
+        val merged = PickupRepository.mergeIfRicher(existing, smsParsed, smsText)!!
+        assertEquals(7L, merged.id)
+        assertEquals(PickupItem.STATUS_TAKEN, merged.status)
+        assertEquals("中通", merged.courier)
     }
 }
