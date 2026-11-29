@@ -4,6 +4,8 @@
 
 > v1.1.0 · minSdk 26 · targetSdk 36 · Kotlin 2.2 · Jetpack Compose Material3 · Room · DataStore · WorkManager
 
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.0）。
+
 ---
 
 ## ✨ 功能亮点
@@ -98,17 +100,38 @@ app/src/main/java/com/example/pickup/
 
 ## 🛠️ 构建
 
-本机使用 JDK 21 / Android SDK 36 / Gradle 9.4.0：
+已验证环境：JDK 17 / Android SDK Platform 36.1 / Gradle 9.9.3（本地 `D:\gradle\gradle-9.9.3`）。依赖仓库已配置阿里云镜像，Gradle 分发改用腾讯云镜像。
 
 ```powershell
 # Debug 包
-& "D:\GRADLE\gradle-9.4.0\bin\gradle.bat" --no-daemon :app:assembleDebug :app:lintDebug
+& "D:\gradle\gradle-9.9.3\bin\gradle.bat" --no-daemon :app:assembleDebug :app:lintDebug
+
+# Release 签名包
+& "D:\gradle\gradle-9.9.3\bin\gradle.bat" --no-daemon :app:assembleRelease
 
 # 单测（需 ASCII 路径）
-& "D:\GRADLE\gradle-9.4.0\bin\gradle.bat" --no-daemon :app:testDebugUnitTest
+& "D:\gradle\gradle-9.9.3\bin\gradle.bat" --no-daemon :app:testDebugUnitTest
 ```
 
-APK 产物：`app/build/outputs/apk/debug/app-debug.apk`
+APK 产物：
+
+| 类型 | 路径 |
+|------|------|
+| Debug | `app/build/outputs/apk/debug/app-debug.apk` |
+| Release | `app/build/outputs/apk/release/app-release.apk`（已 zipalign + 签名） |
+
+### 签名配置
+
+Release 签名信息从根目录 `keystore.properties` 读取，该文件与 `*.keystore` 已在 `.gitignore` 中忽略，不会入库：
+
+```properties
+storeFile=release.keystore
+storePassword=******
+keyAlias=pickup
+keyPassword=******
+```
+
+`storeFile` 按仓库根目录解析。若缺少 `keystore.properties`，`assembleRelease` 仍可构建，但产物为未签名 APK。签名密钥请自行备份。
 
 ---
 
