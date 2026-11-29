@@ -18,6 +18,8 @@ local.properties
 *.aab
 *.dex
 *.keystore
+*.jks
+keystore.properties
 captures/
 .externalNativeBuild/
 .cxx/
