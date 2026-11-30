@@ -116,26 +116,25 @@ class MainActivity : ComponentActivity() {
 private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
 
-/** 列表信息行：尾号/快递/柜号 + 截止日期 + 获取时间；无截止日期时明确占位 */
+/** 列表小字行：尾号/快递/柜号 · (截止时间逾期) · 添加时间；整行始终显示，deadline 存在时才追加逾期段 */
 private fun PickupItem.detailLine(): String {
     val head = buildList {
         trackingTail?.let { add("尾号 $it") }
         courier?.let { add(it) }
         cabinet?.let { if (!station.contains(it)) add(it) }
     }
-    val cutoff = if (deadline != null)
-        java.time.Instant.ofEpochMilli(deadline!!)
+    val deadlinePart = deadline?.let {
+        java.time.Instant.ofEpochMilli(it)
             .atZone(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.CHINA))
-    else null
-    val joined = head.joinToString(" · ")
-    val tailPart = cutoff ?: "无截止日期"
-    return buildString {
-        if (joined.isNotBlank()) append(joined).append(" · ")
-        append(tailPart)
-        append(" · ")
-        append(com.example.pickup.util.TimeText.relative(receivedAt))
+            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.CHINA)) + "逾期"
     }
+    val relative = com.example.pickup.util.TimeText.relative(receivedAt)
+    val all = buildList {
+        if (head.isNotEmpty()) add(head.joinToString(" · "))
+        deadlinePart?.let { add(it) }
+        add(relative)
+    }
+    return all.joinToString(" · ")
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -545,12 +544,14 @@ private fun PickupCard(
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(item.station, fontSize = 14.sp, color = ink)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = item.detailLine(),
-                        fontSize = 12.sp,
-                        color = inkTertiary
-                    )
+                    item.detailLine().takeIf { it.isNotBlank() }?.let { detail ->
+                        Spacer(Modifier.height(4.dp))
+                        Text(
+                            text = detail,
+                            fontSize = 12.sp,
+                            color = inkTertiary
+                        )
+                    }
                 }
                 Text(
                     text = "已取 ›",
@@ -623,8 +624,10 @@ private fun HistoryList(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(item.station, fontSize = 13.sp, color = inkSecondary)
-                            Spacer(Modifier.height(3.dp))
-                            Text(item.detailLine(), fontSize = 11.sp, color = inkTertiary)
+                            item.detailLine().takeIf { it.isNotBlank() }?.let { detail ->
+                                Spacer(Modifier.height(3.dp))
+                                Text(detail, fontSize = 11.sp, color = inkTertiary)
+                            }
                         }
                         Text(trailingText, fontSize = 12.sp, color = inkTertiary)
                     }

@@ -86,10 +86,22 @@ class PickupViewsFactory(
     }
 
     private fun buildMeta(item: PickupItem): String {
-        val meta = com.example.pickup.util.DisplayText.meta(
-            item.station, item.cabinet, item.trackingTail, item.courier
-        )
-        return meta.ifBlank { TimeText.clock(item.receivedAt) }
+        val head = buildList {
+            item.trackingTail?.let { add("尾号 $it") }
+            item.courier?.let { add(it) }
+        }
+        val deadlinePart = item.deadline?.let {
+            java.time.Instant.ofEpochMilli(it)
+                .atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.CHINA)) + "逾期"
+        }
+        val relative = TimeText.relative(item.receivedAt)
+        val all = buildList {
+            if (head.isNotEmpty()) add(head.joinToString(" · "))
+            deadlinePart?.let { add(it) }
+            add(relative)
+        }
+        return all.joinToString(" · ")
     }
 
     override fun onDestroy() {

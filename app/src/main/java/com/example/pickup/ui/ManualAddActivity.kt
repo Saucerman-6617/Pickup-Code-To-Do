@@ -21,7 +21,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
@@ -34,12 +37,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
@@ -107,45 +112,52 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
     val inkTertiary = pickupColors().inkTertiary
     val lineGray = MaterialTheme.colorScheme.outline
 
-    var fields by remember { mutableStateOf(Fields()) }
+    // 多条取件码解析结果；列表长度 > 1 才开启 pager
+    val parsedFields = remember { mutableStateListOf<Fields>() }
     var reviewMode by remember { mutableStateOf(false) }
-    var parsed by remember { mutableStateOf<ParseResult?>(null) }
 
     LaunchedEffect(sharedText) {
         if (sharedText.isBlank()) return@LaunchedEffect
         val text = NotificationText(sharedText, "")
         val rules = runCatching { UserRuleStore(context).current() }.getOrDefault(emptyList())
-        val result = PickupParser.parse(text, rules)
-        parsed = result
-        if (result != null) {
-            fields = result.toFields()
-            reviewMode = true
-        } else {
+        val results = PickupParser.parseAll(text, rules)
+        if (results.isEmpty()) {
             context.toast("未能识别取件信息，请手动填写")
+            return@LaunchedEffect
         }
+        parsedFields.clear()
+        results.forEach { parsedFields.add(it.toFields()) }
+        reviewMode = true
     }
 
-    val doSave: () -> Unit = {
-        if (fields.code.isBlank() || fields.station.isBlank()) {
+    /** 单个 Fields 解析结果，用于剪贴板粘贴等场景 */
+    var manualFields by remember { mutableStateOf(Fields()) }
+
+    val doSaveAll: suspend () -> Unit = saveAll@{
+        if (parsedFields.isEmpty()) return@saveAll
+        val valid = parsedFields.filter { it.code.isNotBlank() && it.station.isNotBlank() }
+        if (valid.isEmpty()) {
             context.toast("请填写取件码与驿站名称")
+            return@saveAll
+        }
+        var saved = 0
+        for (f in valid) {
+            val ok = PickupRepository.addManual(
+                context.applicationContext,
+                f.code,
+                f.station,
+                f.cabinet,
+                f.tail,
+                f.courier,
+                deadline = f.deadlineMillis
+            )
+            if (ok) saved++
+        }
+        if (saved == valid.size) {
+            context.toast("已保存 $saved 条")
+            onFinish()
         } else {
-            scope.launch {
-                val ok = PickupRepository.addManual(
-                    context.applicationContext,
-                    fields.code,
-                    fields.station,
-                    fields.cabinet,
-                    fields.tail,
-                    fields.courier,
-                    deadline = fields.deadlineMillis
-                )
-                if (ok) {
-                    context.toast("已保存")
-                    onFinish()
-                } else {
-                    context.toast("已存在相同取件码")
-                }
-            }
+            context.toast("已保存 $saved / ${valid.size} 条")
         }
     }
 
@@ -162,10 +174,11 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
     ) {
         PickupTopBar(title = title, onBack = onFinish)
         if (reviewMode) {
-            Column(Modifier.fillMaxWidth().background(brandBlue).padding(horizontal = 24.dp, vertical = 24.dp)) {
-                Text("已识别到取件信息，请核对", fontSize = 15.sp, color = Color.White, fontWeight = FontWeight.Medium)
-                Spacer(Modifier.height(4.dp))
-                Text("结果可能有误，请确认字段", fontSize = 13.sp, color = Color(0xFFFFC48B))
+            Column(Modifier.fillMaxWidth().background(brandBlue).padding(horizontal = 24.dp, vertical = 6.dp)) {
+                val total = parsedFields.size
+                val hint = if (total > 1) "已识别到 $total 条取件信息，左右滑动卡片核验" else "已识别到取件信息，请核对"
+                Text(hint, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                Text("请确认取件信息，如有错误请手动修改", fontSize = 12.sp, color = Color(0xFFFFC48B))
             }
         }
 
@@ -176,72 +189,35 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                 .padding(horizontal = 16.dp)
         ) {
             Spacer(Modifier.height(if (reviewMode) 16.dp else 8.dp))
-            if (reviewMode) {
-                CardSurface {
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
-                        Text("取件码", fontSize = 13.sp, color = inkTertiary)
-                        Spacer(Modifier.height(4.dp))
-                        Text(fields.code, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = brandBlue)
-                        Spacer(Modifier.height(10.dp))
-                        HorizontalDivider(color = lineGray)
-                        Spacer(Modifier.height(10.dp))
-                        Row {
-                            Text("驿站", fontSize = 13.sp, color = inkTertiary, modifier = Modifier.width(56.dp))
-                            Text(fields.station, fontSize = 15.sp, color = ink)
-                        }
+
+            if (reviewMode && parsedFields.isNotEmpty()) {
+                MultiCardPager(
+                    fields = parsedFields,
+                    onFieldsChange = { index, newFields ->
+                        parsedFields[index] = newFields
                     }
-                }
-                Spacer(Modifier.height(12.dp))
-                CardSurface {
-                    Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-                        FormField("尾号", fields.tail, { fields = fields.copy(tail = it) }, keyboardType = KeyboardType.Number)
-                        HorizontalDivider(color = lineGray)
-                        CourierField(fields.courier) { fields = fields.copy(courier = it) }
-                        if (fields.cabinet.isNotBlank()) {
-                            HorizontalDivider(color = lineGray)
-                            FormField("柜号/货架号", fields.cabinet, { fields = fields.copy(cabinet = it) })
-                        }
-                        HorizontalDivider(color = lineGray)
-                        FormField(
-                            "取件截止时间",
-                            fields.deadlineMillis?.let {
-                                java.time.Instant.ofEpochMilli(it)
-                                    .atZone(java.time.ZoneId.systemDefault())
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                            }.orEmpty(),
-                            { txt -> fields = fields.copy(deadlineMillis = parseDeadline(txt)) },
-                            placeholder = "可修改或删除，格式 yyyy-MM-dd HH:mm"
-                        )
-                    }
-                }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    "识别结果仅保存在本机，可返回修改后再保存",
-                    fontSize = 12.sp,
-                    color = inkTertiary,
-                    modifier = Modifier.fillMaxWidth()
                 )
             } else {
                 CardSurface {
                     Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-                        FormField("取件码", fields.code, { fields = fields.copy(code = it) }, placeholder = "如 883726 或 16-4-0831")
+                        FormField("取件码", manualFields.code, { manualFields = manualFields.copy(code = it) }, placeholder = "如 883726 或 16-4-0831")
                         HorizontalDivider(color = lineGray)
-                        FormField("驿站/代收点名称", fields.station, { fields = fields.copy(station = it) }, placeholder = "如 望京SOHO菜鸟驿站")
+                        FormField("驿站/代收点名称", manualFields.station, { manualFields = manualFields.copy(station = it) }, placeholder = "如 望京SOHO菜鸟驿站")
                         HorizontalDivider(color = lineGray)
-                        FormField("柜号/货架号", fields.cabinet, { fields = fields.copy(cabinet = it) }, placeholder = "如 1区、A123号柜")
+                        FormField("柜号/货架号", manualFields.cabinet, { manualFields = manualFields.copy(cabinet = it) }, placeholder = "如 1区、A123号柜")
                         HorizontalDivider(color = lineGray)
-                        FormField("运单尾号", fields.tail, { fields = fields.copy(tail = it) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
+                        FormField("运单尾号", manualFields.tail, { manualFields = manualFields.copy(tail = it) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
                         HorizontalDivider(color = lineGray)
-                        CourierField(fields.courier) { fields = fields.copy(courier = it) }
+                        CourierField(manualFields.courier) { manualFields = manualFields.copy(courier = it) }
                         HorizontalDivider(color = lineGray)
                         FormField(
                             "取件截止时间",
-                            fields.deadlineMillis?.let {
+                            manualFields.deadlineMillis?.let {
                                 java.time.Instant.ofEpochMilli(it)
                                     .atZone(java.time.ZoneId.systemDefault())
                                     .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
                             }.orEmpty(),
-                            { txt -> fields = fields.copy(deadlineMillis = parseDeadline(txt)) },
+                            { txt -> manualFields = manualFields.copy(deadlineMillis = parseDeadline(txt)) },
                             placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
                         )
                     }
@@ -277,12 +253,19 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                                     scope.launch {
                                         val rules = runCatching { UserRuleStore(context).current() }
                                             .getOrDefault(emptyList())
-                                        val result = PickupParser.parse(NotificationText(text, ""), rules)
-                                        if (result != null) {
-                                            fields = result.toFields()
-                                            context.toast("已从剪贴板填入")
+                                        val results = PickupParser.parseAll(NotificationText(text, ""), rules)
+                                        if (results.isEmpty()) {
+                                            val single = PickupParser.parse(NotificationText(text, ""), rules)
+                                            if (single != null) {
+                                                manualFields = single.toFields()
+                                                context.toast("已从剪贴板填入")
+                                            } else {
+                                                context.toast("未能识别，请手动填写")
+                                            }
                                         } else {
-                                            context.toast("未能识别，请手动填写")
+                                            parsedFields.clear()
+                                            results.forEach { parsedFields.add(it.toFields()) }
+                                            reviewMode = true
                                         }
                                     }
                                 }
@@ -297,40 +280,123 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
         Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             if (reviewMode) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    OutlineButton("返回修改", modifier = Modifier.weight(1f), onClick = {
+                    OutlineButton("返回", modifier = Modifier.weight(1f), onClick = {
                         reviewMode = false
                     })
-                    PrimaryButton("确认保存", modifier = Modifier.weight(1f), onClick = {
-                        if (fields.code.isBlank() || fields.station.isBlank()) {
-                            context.toast("请填写取件码与驿站名称")
-                        } else {
-                            scope.launch {
-                                val ok = PickupRepository.addManual(
-                                    context.applicationContext,
-                                    fields.code,
-                                    fields.station,
-                                    fields.cabinet,
-                                    fields.tail,
-                                    fields.courier,
-                                    deadline = fields.deadlineMillis
-                                )
-                                if (ok) {
-                                    context.toast("已保存")
-                                    onFinish()
-                                } else {
-                                    context.toast("已存在相同取件码")
-                                }
-                            }
+                    PrimaryButton(
+                        "确认保存(${parsedFields.size})",
+                        modifier = Modifier.weight(1f),
+                        enabled = parsedFields.any { it.code.isNotBlank() && it.station.isNotBlank() },
+                        onClick = {
+                            scope.launch { doSaveAll() }
                         }
-                    })
+                    )
                 }
             } else {
                 PrimaryButton(
                     "保存",
-                    enabled = fields.code.isNotBlank() && fields.station.isNotBlank(),
-                    onClick = doSave
+                    enabled = manualFields.code.isNotBlank() && manualFields.station.isNotBlank(),
+                    onClick = {
+                        scope.launch {
+                            val ok = PickupRepository.addManual(
+                                context.applicationContext,
+                                manualFields.code,
+                                manualFields.station,
+                                manualFields.cabinet,
+                                manualFields.tail,
+                                manualFields.courier,
+                                deadline = manualFields.deadlineMillis
+                            )
+                            if (ok) {
+                                context.toast("已保存")
+                                onFinish()
+                            } else {
+                                context.toast("已存在相同取件码")
+                            }
+                        }
+                    }
                 )
             }
+        }
+    }
+}
+
+/** 多取件码滑动卡片组：单条时不用 pager，直接显示；多条时启用左右滑动 + 小圆点指示器 */
+@Composable
+private fun MultiCardPager(
+    fields: List<Fields>,
+    onFieldsChange: (index: Int, newFields: Fields) -> Unit
+) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+
+    if (fields.size <= 1) {
+        SingleCardEditor(
+            fields = fields.firstOrNull() ?: Fields(),
+            onFieldsChange = { onFieldsChange(0, it) }
+        )
+        return
+    }
+
+    val pagerState = rememberPagerState(pageCount = { fields.size })
+
+    Column {
+        HorizontalPager(state = pagerState) { page ->
+            SingleCardEditor(
+                fields = fields[page],
+                onFieldsChange = { onFieldsChange(page, it) }
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.Center
+        ) {
+            fields.indices.forEach { index ->
+                val isCurrent = pagerState.currentPage == index
+                Box(
+                    modifier = Modifier
+                        .padding(horizontal = 4.dp)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(
+                            if (isCurrent) brandBlue
+                            else brandBlue.copy(alpha = 0.3f)
+                        )
+                )
+            }
+        }
+    }
+}
+
+/** 单个取件码的编辑卡片 —— 与手动新增界面完全一致，所有字段可直接编辑 */
+@Composable
+private fun SingleCardEditor(
+    fields: Fields,
+    onFieldsChange: (Fields) -> Unit
+) {
+    val lineGray = MaterialTheme.colorScheme.outline
+    CardSurface {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
+            FormField("取件码", fields.code, { onFieldsChange(fields.copy(code = it)) }, placeholder = "如 883726 或 16-4-0831")
+            HorizontalDivider(color = lineGray)
+            FormField("驿站/代收点名称", fields.station, { onFieldsChange(fields.copy(station = it)) }, placeholder = "如 望京SOHO菜鸟驿站")
+            HorizontalDivider(color = lineGray)
+            FormField("柜号/货架号", fields.cabinet, { onFieldsChange(fields.copy(cabinet = it)) }, placeholder = "如 1区、A123号柜")
+            HorizontalDivider(color = lineGray)
+            FormField("运单尾号", fields.tail, { onFieldsChange(fields.copy(tail = it)) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
+            HorizontalDivider(color = lineGray)
+            CourierField(fields.courier) { onFieldsChange(fields.copy(courier = it)) }
+            HorizontalDivider(color = lineGray)
+            FormField(
+                "取件截止时间",
+                fields.deadlineMillis?.let {
+                    java.time.Instant.ofEpochMilli(it)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                }.orEmpty(),
+                { txt -> onFieldsChange(fields.copy(deadlineMillis = parseDeadline(txt))) },
+                placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
+            )
         }
     }
 }
