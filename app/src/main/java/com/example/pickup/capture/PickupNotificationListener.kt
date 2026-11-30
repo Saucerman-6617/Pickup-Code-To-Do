@@ -46,10 +46,13 @@ class PickupNotificationListener : NotificationListenerService() {
 
     private suspend fun ingest(text: NotificationText) {
         val rules = runCatching { ruleStore.current() }.getOrDefault(emptyList())
-        val parsed = PickupParser.parse(text, rules) ?: return
-        if (PickupRepository.insertIfAbsent(this, parsed, text)) {
-            WidgetRefresher.refresh(this)
+        val results = PickupParser.parseAll(text, rules)
+        if (results.isEmpty()) return
+        var inserted = false
+        for (parsed in results) {
+            if (PickupRepository.insertIfAbsent(this, parsed, text)) inserted = true
         }
+        if (inserted) WidgetRefresher.refresh(this)
     }
 
     /** 首次连接时对通知栏仍存在的取件通知做一次补偿，去重键保证幂等 */
@@ -64,9 +67,10 @@ class PickupNotificationListener : NotificationListenerService() {
                 if (text.isRedacted()) continue
                 if (ListenerHealth.alreadySeen(sbn)) continue
                 val rules = runCatching { ruleStore.current() }.getOrDefault(emptyList())
-                val parsed = PickupParser.parse(text, rules) ?: continue
-                if (PickupRepository.insertIfAbsent(this@PickupNotificationListener, parsed, text)) {
-                    inserted = true
+                for (parsed in PickupParser.parseAll(text, rules)) {
+                    if (PickupRepository.insertIfAbsent(this@PickupNotificationListener, parsed, text)) {
+                        inserted = true
+                    }
                 }
             }
             if (inserted) WidgetRefresher.refresh(this@PickupNotificationListener)

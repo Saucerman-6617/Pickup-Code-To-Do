@@ -84,7 +84,8 @@ private fun ParseResult.toFields(): Fields = Fields(
     station = station,
     cabinet = cabinet.orEmpty(),
     tail = trackingTail.orEmpty(),
-    courier = courier.orEmpty()
+    courier = courier.orEmpty(),
+    deadlineMillis = deadlineMillis
 )
 
 private data class Fields(
@@ -92,7 +93,9 @@ private data class Fields(
     val station: String = "",
     val cabinet: String = "",
     val tail: String = "",
-    val courier: String = ""
+    val courier: String = "",
+    /** 手动录入的截止时间毫秒；null 或空表示未设 */
+    val deadlineMillis: Long? = null
 )
 
 @Composable
@@ -133,7 +136,8 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                     fields.station,
                     fields.cabinet,
                     fields.tail,
-                    fields.courier
+                    fields.courier,
+                    deadline = fields.deadlineMillis
                 )
                 if (ok) {
                     context.toast("已保存")
@@ -197,6 +201,17 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                             HorizontalDivider(color = lineGray)
                             FormField("柜号/货架号", fields.cabinet, { fields = fields.copy(cabinet = it) })
                         }
+                        HorizontalDivider(color = lineGray)
+                        FormField(
+                            "取件截止时间",
+                            fields.deadlineMillis?.let {
+                                java.time.Instant.ofEpochMilli(it)
+                                    .atZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                            }.orEmpty(),
+                            { txt -> fields = fields.copy(deadlineMillis = parseDeadline(txt)) },
+                            placeholder = "可修改或删除，格式 yyyy-MM-dd HH:mm"
+                        )
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -218,6 +233,17 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                         FormField("运单尾号", fields.tail, { fields = fields.copy(tail = it) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
                         HorizontalDivider(color = lineGray)
                         CourierField(fields.courier) { fields = fields.copy(courier = it) }
+                        HorizontalDivider(color = lineGray)
+                        FormField(
+                            "取件截止时间",
+                            fields.deadlineMillis?.let {
+                                java.time.Instant.ofEpochMilli(it)
+                                    .atZone(java.time.ZoneId.systemDefault())
+                                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                            }.orEmpty(),
+                            { txt -> fields = fields.copy(deadlineMillis = parseDeadline(txt)) },
+                            placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
+                        )
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -285,7 +311,8 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                                     fields.station,
                                     fields.cabinet,
                                     fields.tail,
-                                    fields.courier
+                                    fields.courier,
+                                    deadline = fields.deadlineMillis
                                 )
                                 if (ok) {
                                     context.toast("已保存")
@@ -344,5 +371,26 @@ private fun CourierField(value: String, onSelect: (String) -> Unit) {
                 )
             }
         }
+    }
+}
+
+/** 解析截止时间文本为毫秒。接受 yyyy-MM-dd HH:mm / yyyy/MM/dd HH:mm / yyyy-MM-dd / 空；非法或空返回 null */
+private fun parseDeadline(txt: String): Long? {
+    val s = txt.trim()
+    if (s.isBlank()) return null
+    val z = java.time.ZoneId.systemDefault()
+    val normalized = s.replace('/', '-')
+    return try {
+        java.time.LocalDateTime.parse(
+            normalized,
+            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+        ).atZone(z).toInstant().toEpochMilli()
+    } catch (_: Exception) {
+        try {
+            java.time.LocalDate.parse(
+                normalized,
+                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")
+            ).atTime(java.time.LocalTime.of(23, 59)).atZone(z).toInstant().toEpochMilli()
+        } catch (_: Exception) { null }
     }
 }

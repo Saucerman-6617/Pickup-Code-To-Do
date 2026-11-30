@@ -116,6 +116,28 @@ class MainActivity : ComponentActivity() {
 private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
 
+/** 列表信息行：尾号/快递/柜号 + 截止日期 + 获取时间；无截止日期时明确占位 */
+private fun PickupItem.detailLine(): String {
+    val head = buildList {
+        trackingTail?.let { add("尾号 $it") }
+        courier?.let { add(it) }
+        cabinet?.let { if (!station.contains(it)) add(it) }
+    }
+    val cutoff = if (deadline != null)
+        java.time.Instant.ofEpochMilli(deadline!!)
+            .atZone(java.time.ZoneId.systemDefault())
+            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.CHINA))
+    else null
+    val joined = head.joinToString(" · ")
+    val tailPart = cutoff ?: "无截止日期"
+    return buildString {
+        if (joined.isNotBlank()) append(joined).append(" · ")
+        append(tailPart)
+        append(" · ")
+        append(com.example.pickup.util.TimeText.relative(receivedAt))
+    }
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun MainScreen() {
@@ -523,11 +545,9 @@ private fun PickupCard(
                     )
                     Spacer(Modifier.height(5.dp))
                     Text(item.station, fontSize = 14.sp, color = ink)
-                    val meta = item.metaLine()
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        text = if (meta.isBlank()) TimeText.relative(item.receivedAt)
-                        else "$meta · ${TimeText.relative(item.receivedAt)}",
+                        text = item.detailLine(),
                         fontSize = 12.sp,
                         color = inkTertiary
                     )
@@ -603,11 +623,8 @@ private fun HistoryList(
                             )
                             Spacer(Modifier.height(3.dp))
                             Text(item.station, fontSize = 13.sp, color = inkSecondary)
-                            val meta = item.metaLine()
-                            if (meta.isNotBlank()) {
-                                Spacer(Modifier.height(3.dp))
-                                Text("$meta · ${TimeText.relative(item.receivedAt)}", fontSize = 11.sp, color = inkTertiary)
-                            }
+                            Spacer(Modifier.height(3.dp))
+                            Text(item.detailLine(), fontSize = 11.sp, color = inkTertiary)
                         }
                         Text(trailingText, fontSize = 12.sp, color = inkTertiary)
                     }
@@ -826,6 +843,30 @@ private fun EditItemDialog(
     var cabinet by remember { mutableStateOf(item.cabinet.orEmpty()) }
     var tail by remember { mutableStateOf(item.trackingTail.orEmpty()) }
     var courier by remember { mutableStateOf(item.courier.orEmpty()) }
+    var deadlineText by remember {
+        val v = item.deadline?.let {
+            java.time.Instant.ofEpochMilli(it)
+                .atZone(java.time.ZoneId.systemDefault())
+                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        }.orEmpty()
+        mutableStateOf(v)
+    }
+
+    fun parseDeadline(txt: String): Long? {
+        val s = txt.trim()
+        if (s.isBlank()) return null
+        val z = java.time.ZoneId.systemDefault()
+        val norm = s.replace('/', '-')
+        return runCatching {
+            java.time.LocalDateTime.parse(norm, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+                .atZone(z).toInstant().toEpochMilli()
+        }.getOrElse {
+            runCatching {
+                java.time.LocalDate.parse(norm, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"))
+                    .atTime(java.time.LocalTime.of(23, 59)).atZone(z).toInstant().toEpochMilli()
+            }.getOrNull()
+        }
+    }
 
     UiDialog(onDismiss = onDismiss) {
         Text("编辑取件码", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -839,6 +880,13 @@ private fun EditItemDialog(
         FormField("运单尾号", tail, { tail = it }, keyboardType = KeyboardType.Number)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         FormField("快递公司", courier, { courier = it })
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        FormField(
+            "取件截止时间",
+            deadlineText,
+            { deadlineText = it },
+            placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
+        )
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlineButton("取消", modifier = Modifier.weight(1f), onClick = onDismiss)
@@ -853,7 +901,8 @@ private fun EditItemDialog(
                             station = station.trim(),
                             cabinet = cabinet.trim().ifBlank { null },
                             trackingTail = tail.trim().ifBlank { null },
-                            courier = courier.trim().ifBlank { null }
+                            courier = courier.trim().ifBlank { null },
+                            deadline = parseDeadline(deadlineText)
                         )
                     )
                 }

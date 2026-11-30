@@ -33,6 +33,8 @@ data class PickupItem(
     val dedupeKey: String,
     /** 通知文本规范化后的哈希，绝不存原文 */
     val rawHash: String,
+    /** 取件截止时间毫秒（自动识别或手动录入）；null 表示未设截止 */
+    val deadline: Long? = null,
     val note: String? = null
 ) {
     val isPending: Boolean get() = status == STATUS_PENDING

@@ -5,7 +5,7 @@ import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
 
-@Database(entities = [PickupItem::class], version = 1, exportSchema = false)
+@Database(entities = [PickupItem::class], version = 2, exportSchema = false)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -20,7 +20,9 @@ abstract class PickupDatabase : RoomDatabase() {
                     context.applicationContext,
                     PickupDatabase::class.java,
                     "pickup.db"
-                ).build().also { instance = it }
+                )
+                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .build().also { instance = it }
             }
     }
 }

@@ -197,6 +197,8 @@ private fun RuleEditorDialog(
     var pattern by remember { mutableStateOf(rule?.pattern.orEmpty()) }
     var codeGroup by remember { mutableStateOf(rule?.codeGroup?.toString() ?: "1") }
     var stationGroup by remember { mutableStateOf(rule?.stationGroup?.toString().orEmpty()) }
+    var deadlineRegex by remember { mutableStateOf(rule?.deadlineRegex.orEmpty()) }
+    var deadlineGroup by remember { mutableStateOf(rule?.deadlineGroup?.toString().orEmpty()) }
     var error by remember { mutableStateOf<String?>(null) }
 
     UiDialog(onDismiss = onDismiss) {
@@ -209,6 +211,17 @@ private fun RuleEditorDialog(
         FormField("取件码捕获组", codeGroup, { codeGroup = it }, keyboardType = KeyboardType.Number)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         FormField("驿站捕获组（可留空）", stationGroup, { stationGroup = it }, keyboardType = KeyboardType.Number)
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        FormField(
+            "截止时间正则（可留空）", deadlineRegex, { deadlineRegex = it },
+            placeholder = "如 (\\d{1,2}小时内) 或 (明晚8点前)"
+        )
+        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+        FormField(
+            "截止时间捕获组（可留空）", deadlineGroup, { deadlineGroup = it },
+            placeholder = "主 pattern 中的组号；或留空由上方正则单独捕获",
+            keyboardType = KeyboardType.Number
+        )
         Spacer(Modifier.height(8.dp))
         if (error != null) {
             Text(error.orEmpty(), fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
@@ -222,19 +235,25 @@ private fun RuleEditorDialog(
                 onClick = {
                     val cg = codeGroup.toIntOrNull()
                     val sg = stationGroup.trim().ifBlank { null }?.toIntOrNull()
+                    val drg = deadlineGroup.trim().ifBlank { null }?.toIntOrNull()
+                    val dRegex = deadlineRegex.trim().ifBlank { null }
                     when {
                         name.isBlank() -> error = "请填写规则名称"
                         pattern.isBlank() -> error = "请填写匹配正则"
                         runCatching { Regex(pattern) }.isFailure -> error = "正则表达式不合法"
+                        dRegex != null && runCatching { Regex(dRegex) }.isFailure -> error = "截止时间正则不合法"
                         cg == null || cg < 1 -> error = "取件码捕获组需为大于 0 的数字"
                         stationGroup.isNotBlank() && sg == null -> error = "驿站捕获组需为数字"
+                        deadlineGroup.isNotBlank() && drg == null -> error = "截止时间捕获组需为数字"
                         else -> onSave(
                             UserRule(
                                 id = rule?.id ?: "U-${System.currentTimeMillis()}",
                                 name = name.trim(),
                                 pattern = pattern.trim(),
                                 codeGroup = cg,
-                                stationGroup = sg
+                                stationGroup = sg,
+                                deadlineRegex = dRegex,
+                                deadlineGroup = drg
                             )
                         )
                     }

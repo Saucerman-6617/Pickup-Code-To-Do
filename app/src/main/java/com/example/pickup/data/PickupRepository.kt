@@ -55,7 +55,8 @@ object PickupRepository {
             status = status,
             confidence = parsed.confidence,
             dedupeKey = dedupeKey(parsed.code, parsed.station, parsed.trackingTail, text.postTime),
-            rawHash = Hash.sha256(text.merged.trim())
+            rawHash = Hash.sha256(text.merged.trim()),
+            deadline = parsed.deadlineMillis
         )
         val id = dao.insert(item)
         if (id > 0) {
@@ -83,6 +84,7 @@ object PickupRepository {
         sourcePkg = text.pkg,
         confidence = parsed.confidence,
         rawHash = Hash.sha256(text.merged.trim()),
+        deadline = parsed.deadlineMillis,
         zone = zone
     )
 
@@ -96,14 +98,16 @@ object PickupRepository {
         sourcePkg: String,
         confidence: Float,
         rawHash: String,
+        deadline: Long?,
         zone: ZoneId = ZoneId.systemDefault()
     ): PickupItem? {
         val newStation = if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) station else existing.station
         val newCabinet = cabinet?.takeIf { it.isNotBlank() } ?: existing.cabinet
         val newTail = tail?.takeIf { it.isNotBlank() } ?: existing.trackingTail
         val newCourier = courier?.takeIf { it.isNotBlank() } ?: existing.courier
-        if (completeness(newCourier, newCabinet, newTail, newStation) <=
-            completeness(existing.courier, existing.cabinet, existing.trackingTail, existing.station)
+        val newDeadline = deadline ?: existing.deadline
+        if (completeness(newCourier, newCabinet, newTail, newStation, newDeadline) <=
+            completeness(existing.courier, existing.cabinet, existing.trackingTail, existing.station, existing.deadline)
         ) {
             return null
         }
@@ -116,16 +120,18 @@ object PickupRepository {
             sourcePkg = sourcePkg.ifBlank { existing.sourcePkg },
             confidence = maxOf(existing.confidence, confidence),
             dedupeKey = dedupeKey(code, newStation, newTail, existing.receivedAt, zone),
-            rawHash = rawHash
+            rawHash = rawHash,
+            deadline = newDeadline
         )
     }
 
-    /** 信息完整度：快递公司 / 柜号 / 运单尾号 / 已知驿站 各计 1 分 */
-    private fun completeness(courier: String?, cabinet: String?, tail: String?, station: String): Int =
+    /** 信息完整度：快递公司 / 柜号 / 运单尾号 / 已知驿站 / 截止日期 各计 1 分 */
+    private fun completeness(courier: String?, cabinet: String?, tail: String?, station: String, deadline: Long?): Int =
         (if (!courier.isNullOrBlank()) 1 else 0) +
             (if (!cabinet.isNullOrBlank()) 1 else 0) +
             (if (!tail.isNullOrBlank()) 1 else 0) +
-            (if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) 1 else 0)
+            (if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) 1 else 0) +
+            (if (deadline != null) 1 else 0)
 
     private fun startOfDay(at: Long, zone: ZoneId): Long =
         Instant.ofEpochMilli(at).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
@@ -137,7 +143,8 @@ object PickupRepository {
         station: String,
         cabinet: String?,
         tail: String?,
-        courier: String?
+        courier: String?,
+        deadline: Long? = null
     ): Boolean {
         val now = System.currentTimeMillis()
         val dao = dao(context)
@@ -162,6 +169,7 @@ object PickupRepository {
                 sourcePkg = "manual",
                 confidence = 1f,
                 rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+                deadline = deadline,
                 zone = zone
             ) ?: return false
             dao.update(merged)
@@ -179,7 +187,8 @@ object PickupRepository {
             status = PickupItem.STATUS_PENDING,
             confidence = 1f,
             dedupeKey = dedupeKey(trimmedCode, trimmedStation, trimmedTail, now),
-            rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation")
+            rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+            deadline = deadline
         )
         val id = dao.insert(item)
         if (id > 0) WidgetRefresher.refresh(context)

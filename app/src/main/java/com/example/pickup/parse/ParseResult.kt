@@ -8,5 +8,13 @@ data class ParseResult(
     val courier: String?,
     val confidence: Float,
     /** 命中的内置规则 ID，用于本地纠错统计 */
-    val ruleId: String? = null
+    val ruleId: String? = null,
+    /** 归一化后的取件截止时间，格式 yyyy-MM-dd HH:mm（相对接收时间折算） */
+    val deadline: String? = null,
+    /** 截止时间毫秒（可用于排序与相对时间显示） */
+    val deadlineMillis: Long? = null,
+    /** 截止时间早于接收时间 → 已逾期 */
+    val overdue: Boolean = false,
+    /** 催取 / 重发提醒：非新包裹，应关联已有待办而非新建 */
+    val isReminder: Boolean = false
 )
