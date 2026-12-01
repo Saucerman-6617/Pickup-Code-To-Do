@@ -46,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.pickup.BuildConfig
 import com.example.pickup.R
 import com.example.pickup.data.AppSettings
 import com.example.pickup.data.PickupRepository
@@ -189,7 +190,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     IconCircle(painterResource(R.drawable.ic_certificate))
                     Spacer(Modifier.size(12.dp))
                     Text("版本号", fontSize = 16.sp, color = MaterialTheme.colorScheme.onSurface, modifier = Modifier.weight(1f))
-                    Text("1.1.0", fontSize = 15.sp, color = pickupColors().inkTertiary)
+                    Text(BuildConfig.VERSION_NAME, fontSize = 15.sp, color = pickupColors().inkTertiary)
                 }
                 RowDivider()
                 IconSettingRow(painterResource(R.drawable.ic_shield), "隐私政策", trailingChevron = true) { showPrivacy = true }
