@@ -2,7 +2,6 @@ package com.example.pickup.ui
 
 import android.content.ClipboardManager
 import android.content.Context
-import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -44,7 +43,6 @@ import androidx.compose.material3.TimePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -78,13 +76,8 @@ class ManualAddActivity : ComponentActivity() {
         val settings = AppSettings.get(this)
         applyThemeMode(settings.themeMode)
         configureEdgeToEdge(window, this, settings.themeMode)
-        val sharedText = if (intent?.action == Intent.ACTION_SEND) {
-            intent.getStringExtra(Intent.EXTRA_TEXT).orEmpty()
-        } else {
-            ""
-        }
         setContent {
-            PickupTheme { ManualAddScreen(sharedText = sharedText, onFinish = { finish() }) }
+            PickupTheme { ManualAddScreen(onFinish = { finish() }) }
         }
     }
 }
@@ -113,7 +106,7 @@ private data class Fields(
 )
 
 @Composable
-private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
+private fun ManualAddScreen(onFinish: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val brandBlue = MaterialTheme.colorScheme.primary
@@ -124,23 +117,8 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
     // 多条取件码解析结果；列表长度 > 1 才开启 pager
     val parsedFields = remember { mutableStateListOf<Fields>() }
     var reviewMode by remember { mutableStateOf(false) }
-    /** 导入的原始文本（剪贴板 / 分享），用于在导入页展示 */
+    /** 从剪贴板导入的原始文本，用于在核对页展示 */
     var rawText by remember { mutableStateOf("") }
-
-    LaunchedEffect(sharedText) {
-        if (sharedText.isBlank()) return@LaunchedEffect
-        val text = NotificationText(sharedText, "")
-        val rules = runCatching { UserRuleStore(context).current() }.getOrDefault(emptyList())
-        val results = PickupParser.parseAll(text, rules)
-        if (results.isEmpty()) {
-            context.toast("未能识别取件信息，请手动填写")
-            return@LaunchedEffect
-        }
-        parsedFields.clear()
-        results.forEach { parsedFields.add(it.toFields()) }
-        rawText = sharedText
-        reviewMode = true
-    }
 
     /** 单个 Fields 解析结果，用于剪贴板粘贴等场景 */
     var manualFields by remember { mutableStateOf(Fields()) }
@@ -185,7 +163,7 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
     }
 
     val title = when {
-        reviewMode -> "分享导入"
+        reviewMode -> "剪贴板导入"
         else -> "新增取件码"
     }
 
@@ -422,7 +400,7 @@ private fun SingleCardEditor(
     }
 }
 
-/** 导入页展示剪贴板/分享得到的原始文本，便于核对解析来源 */
+/** 导入页展示剪贴板得到的原始文本，便于核对解析来源 */
 @Composable
 private fun RawTextCard(text: String) {
     val ink = MaterialTheme.colorScheme.onSurface

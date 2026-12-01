@@ -151,7 +151,7 @@ object PickupRepository {
         data object Failed : AddResult
     }
 
-    /** 手动新增（含粘贴/分享导入），返回具体保存结果 */
+    /** 手动新增（含剪贴板导入），返回具体保存结果 */
     suspend fun addManual(
         context: Context,
         code: String,
