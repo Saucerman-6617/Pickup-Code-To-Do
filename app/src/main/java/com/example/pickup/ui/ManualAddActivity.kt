@@ -123,6 +123,8 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
     // 多条取件码解析结果；列表长度 > 1 才开启 pager
     val parsedFields = remember { mutableStateListOf<Fields>() }
     var reviewMode by remember { mutableStateOf(false) }
+    /** 导入的原始文本（剪贴板 / 分享），用于在导入页展示 */
+    var rawText by remember { mutableStateOf("") }
 
     LaunchedEffect(sharedText) {
         if (sharedText.isBlank()) return@LaunchedEffect
@@ -135,6 +137,7 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
         }
         parsedFields.clear()
         results.forEach { parsedFields.add(it.toFields()) }
+        rawText = sharedText
         reviewMode = true
     }
 
@@ -193,11 +196,10 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
     ) {
         PickupTopBar(title = title, onBack = onFinish)
         if (reviewMode) {
-            Column(Modifier.fillMaxWidth().background(brandBlue).padding(horizontal = 24.dp, vertical = 6.dp)) {
+            Column(Modifier.fillMaxWidth().background(brandBlue).padding(horizontal = 24.dp, vertical = 2.dp)) {
                 val total = parsedFields.size
                 val hint = if (total > 1) "已识别到 $total 条取件信息，左右滑动卡片核验" else "已识别到取件信息，请核对"
                 Text(hint, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
-                Text("请确认取件信息，如有错误请手动修改", fontSize = 12.sp, color = Color(0xFFFFC48B))
             }
         }
 
@@ -210,6 +212,10 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
             Spacer(Modifier.height(if (reviewMode) 16.dp else 8.dp))
 
             if (reviewMode && parsedFields.isNotEmpty()) {
+                if (rawText.isNotBlank()) {
+                    RawTextCard(rawText)
+                    Spacer(Modifier.height(14.dp))
+                }
                 MultiCardPager(
                     fields = parsedFields,
                     onFieldsChange = { index, newFields ->
@@ -277,6 +283,7 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                                         } else {
                                             parsedFields.clear()
                                             results.forEach { parsedFields.add(it.toFields()) }
+                                            rawText = text
                                             reviewMode = true
                                         }
                                     }
@@ -413,6 +420,20 @@ private fun SingleCardEditor(
     }
 }
 
+/** 导入页展示剪贴板/分享得到的原始文本，便于核对解析来源 */
+@Composable
+private fun RawTextCard(text: String) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+    CardSurface {
+        Column(Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
+            Text("原始信息", fontSize = 13.sp, color = inkTertiary)
+            Spacer(Modifier.height(6.dp))
+            Text(text, fontSize = 14.sp, color = ink, lineHeight = 21.sp)
+        }
+    }
+}
+
 @Composable
 private fun CourierField(value: String, onSelect: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
@@ -493,11 +514,12 @@ private fun DeadlineField(value: Long?, onValueChange: (Long?) -> Unit) {
             Text(
                 "清除",
                 fontSize = 13.sp,
-                color = inkTertiary,
+                color = MaterialTheme.colorScheme.error,
                 modifier = Modifier
                     .clickable { onValueChange(null) }
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             )
+            Spacer(Modifier.width(8.dp))
         }
         Icon(
             Icons.Filled.KeyboardArrowDown,

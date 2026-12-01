@@ -253,4 +253,23 @@ class PickupParserTest {
         assertEquals("4-5-4-6729", shopParsed.code)
         assertNull(PickupRepository.mergeIfRicher(existing, shopParsed, shopText))
     }
+
+    @Test
+    fun t22_arrivalVerbNotIncludedInStation() {
+        val text = NotificationText("您有包裹已到达苹果产业园区祥和酒楼隔壁中通快递，取件码为3-1-14087")
+        val result = PickupParser.parse(text)!!
+        assertEquals("3-1-14087", result.code)
+        assertEquals("苹果产业园区祥和酒楼隔壁中通快递", result.station)
+        assertEquals("中通", result.courier)
+    }
+
+    @Test
+    fun t23_arrivedAtStationNotIncludedInStation() {
+        val text = NotificationText(
+            "【菜鸟驿站】您有4件包裹已到站:圆通取件码3-6-159、韵达取件码7-5-954、顺丰取件码7-2-125，中通取件码8-1-256，请今日22:00前领取,逾期退回。"
+        )
+        val results = PickupParser.parseAll(text)
+        assertEquals(setOf("3-6-159", "7-5-954", "7-2-125", "8-1-256"), results.map { it.code }.toSet())
+        assertEquals("菜鸟驿站", results.first().station)
+    }
 }

@@ -51,8 +51,9 @@ object PickupParser {
     )
 
     // —— 驿站 / 位置 ——
+    /** 「到达」整体作为动词消费，避免把「达」带进驿站名（如「已到达苹果产业园…」） */
     private val S01_REGEX = Regex(
-        """[到至]\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
+        """(?:到达|到|至)\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
     )
     private val S02_REGEX = Regex(
         """([\u4e00-\u9fa5A-Za-z0-9（）()]{0,24}?(?:驿站|代收点|自提点|快递柜|熊猫柜|号柜|超市|便利店|小卖部|门卫室|支局|邮局|速递易|云柜|兔喜))"""
@@ -279,11 +280,12 @@ object PickupParser {
     // —————————— 驿站 / 位置 ——————————
 
     private fun findStation(s: String): String? {
-        // S01：到/至…取/领/提/凭 —— 取全部命中，选最优（避开“已到站/已到达”的噪声“到”）
+        // S01：到/至…取/领/提/凭 —— 取全部命中，选最优（「到达」按整体动词处理，避免噪声「达」）
         val s01 = S01_REGEX.findAll(s)
             .mapNotNull { it.groupValues.getOrNull(1) }
             .map(::anchorEnd)
             .map(::cleanStation)
+            .map(::stripArrivalPrefix)
             .filter(::looksLikeStation)
             .maxWithOrNull(compareBy({ if (richStation(it)) 1 else 0 }, { it.length }))
         val s02 = S02_REGEX.findAll(s)
@@ -329,6 +331,20 @@ object PickupParser {
         }.maxByOrNull { it.first }
         return if (hit != null) raw.substring(0, hit.first)
         else raw.substringBefore('，').substringBefore(',')
+    }
+
+    /**
+     * 「已到站:圆通取件码…」中的「站」属于「到站」动词短语，不是驿站名。
+     * 去掉「站」及紧随的分隔符后再判断，避免把「圆通」等快递公司当成驿站。
+     */
+    private fun stripArrivalPrefix(value: String): String {
+        if (value.length < 2 || value[0] != '站') return value
+        val separators = ":：,，、;； "
+        return if (value[1] in separators) {
+            value.substring(1).trimStart(*separators.toCharArray()).trim()
+        } else {
+            value
+        }
     }
 
     private fun richStation(v: String): Boolean = STRONG_STATION.any { v.contains(it) }
