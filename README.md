@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具。监听手机通知自动识别快递取件码，统一收纳入口，并支持桌面小组件一键标记已取。
 
-> v1.1.0 · minSdk 26 · targetSdk 36 · Kotlin 2.2 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.1 · minSdk 26 · targetSdk 36 · Kotlin 2.2 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.0）。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.1）。
 
 ---
 
