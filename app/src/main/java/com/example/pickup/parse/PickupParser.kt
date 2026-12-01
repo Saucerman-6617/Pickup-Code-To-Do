@@ -108,15 +108,24 @@ object PickupParser {
         val candidates = extractCandidates(s, userRules, trackingVals)
         if (candidates.isEmpty()) return emptyList()
 
-        // 截止时间：先尝试用户规则 hint，失败再用整条短信兜底
+        // 通知标题常是模板摘要（如「你的包裹已放至自提柜/代收点」），正文才是详情。
+        // 明细字段优先从正文提取，避免标题模板语参与驿站/截止时间识别；
+        // 正文缺失或提不出结果时再回退到合并文本。
+        val bodyText = normalize(t.body)
+        val hasBody = bodyText.isNotBlank()
+        val detail = if (hasBody) bodyText else s
+
+        // 截止时间：先尝试用户规则 hint，失败再用正文兜底，最后回退合并文本
         val ruleDeadline = extractDeadlineFromRules(s, userRules)
         val deadline = ruleDeadline?.let { DeadlineParser.parseHint(it, t.postTime, zone) }
-            ?: DeadlineParser.parse(s, t.postTime, zone)
+            ?: DeadlineParser.parse(detail, t.postTime, zone)
+            ?: if (hasBody) DeadlineParser.parse(s, t.postTime, zone) else null
 
-        val station = findStation(s) ?: UNKNOWN_STATION
-        val tail = extractTail(s)
+        val stationFromText = findStation(detail) ?: if (hasBody) findStation(s) else null
+        val station: String = stationFromText ?: UNKNOWN_STATION
+        val tail = extractTail(detail) ?: if (hasBody) extractTail(s) else null
         val cabinet = listOf(CABINET_REGEX, CABINET_AREA_REGEX)
-            .firstNotNullOfOrNull { it.find(s)?.groupValues?.getOrNull(1)?.trim() }
+            .firstNotNullOfOrNull { it.find(detail)?.groupValues?.getOrNull(1)?.trim() }
             ?.takeIf { it != station }
         val strongReminder = REMINDER_STRONG.containsMatchIn(s)
         val reminder = strongReminder || REMINDER_LIGHT.containsMatchIn(s)
@@ -333,8 +342,15 @@ object PickupParser {
         val hit = STRONG_STATION.mapNotNull { kw ->
             val i = raw.lastIndexOf(kw); if (i >= 0) i + kw.length to kw else null
         }.maxByOrNull { it.first }
-        return if (hit != null) raw.substring(0, hit.first)
-        else raw.substringBefore('，').substringBefore(',')
+        if (hit == null) return raw.substringBefore('，').substringBefore(',')
+        val end = hit.first
+        // 门店名常以括号补充在关键词后，如「驿收发驿站(中联公寓店)」，一并保留
+        if (end < raw.length && (raw[end] == '(' || raw[end] == '（')) {
+            val close = if (raw[end] == '(') ')' else '）'
+            val j = raw.indexOf(close, end)
+            if (j in (end + 1)..(end + 16)) return raw.substring(0, j + 1)
+        }
+        return raw.substring(0, end)
     }
 
     /**
@@ -399,8 +415,13 @@ object PickupParser {
         return if (after.isNotEmpty() && STATION_HINTS.any { after.contains(it) }) after else raw
     }
 
-    private fun cleanStation(raw: String): String =
-        raw.trim().trim('，', '。', ',', '.', '；', ';', '：', ':', ' ', '】', '』', '）', ')')
+    private fun cleanStation(raw: String): String {
+        val v = raw.trim().trim('，', '。', ',', '.', '；', ';', '：', ':', ' ', '】', '』')
+        // 保留成对括号的门店名后缀，如「驿收发驿站(中联公寓店)」
+        val balanced = (v.endsWith(')') && v.count { it == '(' } == v.count { it == ')' }) ||
+            (v.endsWith('）') && v.count { it == '（' } == v.count { it == '）' })
+        return if (balanced) v else v.trimEnd('）', ')')
+    }
 
     private fun looksLikeStation(value: String): Boolean {
         if (value.length !in 2..40) return false

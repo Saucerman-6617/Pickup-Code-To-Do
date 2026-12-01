@@ -548,4 +548,128 @@ class PickupParserCasesTest {
         assertEquals(setOf("9-3-5022", "11-2-5004", "10-1-4009", "8-6-4002"), results.map { it.code }.toSet())
         assertEquals("多多代收点丰城河州邑桥嘉园C7号店", results.first().station)
     }
+
+    /** 真实短信场景：title 为短信短号，body 为消息正文 */
+    @Test
+    fun t26_realSmsSenderAndBody() {
+        val body = "【驿小哥】您好，您的中通快递7876已到枫林西路中联重科智慧产业城公寓楼，可凭3-3-4-7876到店中联公寓店提取。"
+        val nt = NotificationText(title = "10687676006812", body = body)
+        val results = PickupParser.parseAll(nt)
+        assertEquals(1, results.size)
+        val r = results.first()
+        assertEquals("3-3-4-7876", r.code)
+        assertEquals("中通", r.courier)
+        // 驿站应包含地址 + 到店
+        assertTrue("驿站错误: ${r.station}", r.station.contains("枫林西路") || r.station.contains("中联公寓店"))
+        assertNull("不该有截止时间: ${r.deadlineMillis}", r.deadlineMillis)
+    }
+
+    /** title 为空，body 为整条短信 */
+    @Test
+    fun t27_smsOnlyInBody() {
+        val body = "【驿小哥】您好，您的中通快递7876已到枫林西路中联重科智慧产业城公寓楼，可凭3-3-4-7876到店中联公寓店提取。"
+        val nt = NotificationText(title = "", body = body)
+        val results = PickupParser.parseAll(nt)
+        assertEquals(1, results.size)
+        val r = results.first()
+        assertEquals("3-3-4-7876", r.code)
+        assertNull("不该有截止时间: ${r.deadlineMillis}", r.deadlineMillis)
+    }
+
+    /** 回归：脏 App 推送先到（误识别 cabinet/deadline），干净 SMS 后到应能纠正 */
+    @Test
+    fun t28_cleanSmsOverridesDirtyAppPush() {
+        // 第一步：模拟 App 推送先到，解析被模板语干扰
+        val appParsed = PickupParser.parse(
+            NotificationText("【驿小哥App】您的包裹已到，24小时内到自提柜取件，取件码 3-3-4-7876")
+        )!!
+        // 构造一条模拟脏数据的已存在记录
+        val dirtyExisting = PickupItem(
+            id = 11L,
+            code = appParsed.code,
+            station = "自提柜",             // App 推送可能把驿站解析成"自提柜"这类弱关键词
+            cabinet = "自提柜",             // 误识别的柜号
+            trackingTail = appParsed.trackingTail,
+            courier = appParsed.courier,
+            sourcePkg = "com.example.yigege.app",
+            receivedAt = 1_764_000_000_000L,
+            status = PickupItem.STATUS_PENDING,
+            confidence = 0.7f,
+            dedupeKey = "k",
+            rawHash = "h",
+            deadline = 1_764_086_400_000L   // 误识别的截止时间（24小时后）
+        )
+
+        // 第二步：干净 SMS 后到，解析正确
+        val smsParsed = PickupParser.parse(
+            NotificationText(
+                "【驿小哥】您好，您的中通快递7876已到枫林西路中联重科智慧产业城公寓楼，可凭3-3-4-7876到店中联公寓店提取。",
+                postTime = dirtyExisting.receivedAt + 60_000L
+            )
+        )!!
+        assertEquals("3-3-4-7876", smsParsed.code)
+        assertEquals("中通", smsParsed.courier)
+        assertNull("干净 SMS 不该解析出 deadline", smsParsed.deadlineMillis)
+
+        // 合并后：cabinet 和 deadline 应被清掉（只取新值），station 更新为正确值
+        val merged = PickupRepository.mergeIfRicher(dirtyExisting, smsParsed,
+            NotificationText("", postTime = dirtyExisting.receivedAt + 60_000L))!!
+        assertEquals("枫林西路中联重科智慧产业城公寓楼", merged.station)
+        assertNull("脏数据 cabinet 应被清掉", merged.cabinet)
+        assertNull("脏数据 deadline 应被清掉（干净 SMS 没有）", merged.deadline)
+        assertEquals("中通", merged.courier)
+    }
+
+    /** 抖音商城推送：标题模板语「自提柜/代收点」不得污染驿站名，「提前1天送达」不得当截止时间 */
+    @Test
+    fun t29_douyinPushTemplateNotPolluteStation() {
+        val push = NotificationText(
+            title = "你的包裹已放至自提柜/代收点",
+            body = "包裹已提前1天送达，放至驿收发驿站(中联公寓店)，请凭取件码3-3-4-7876及时取件，点击查看详情>>",
+            postTime = baseTime
+        )
+        val results = PickupParser.parseAll(push, zone = zone)
+        assertEquals(listOf("3-3-4-7876"), results.map { it.code })
+        val r = results.first()
+        assertEquals("驿收发驿站(中联公寓店)", r.station)
+        assertNull("「提前1天送达」不是截止时间", r.deadlineMillis)
+    }
+
+    /** 推送先到、SMS 后到：合并后驿站取 SMS 的完整地址，且不残留推送噪声 */
+    @Test
+    fun t30_pushThenSmsMergedStation() {
+        val pushTime = baseTime
+        val push = NotificationText(
+            title = "你的包裹已放至自提柜/代收点",
+            body = "包裹已提前1天送达，放至驿收发驿站(中联公寓店)，请凭取件码3-3-4-7876及时取件，点击查看详情>>",
+            postTime = pushTime
+        )
+        val pushParsed = PickupParser.parse(push, zone = zone)!!
+        val existing = PickupItem(
+            code = pushParsed.code,
+            station = pushParsed.station,
+            cabinet = pushParsed.cabinet,
+            trackingTail = pushParsed.trackingTail,
+            courier = pushParsed.courier,
+            sourcePkg = "com.ss.android.ugc.aweme",
+            receivedAt = pushTime,
+            status = PickupItem.STATUS_PENDING,
+            confidence = pushParsed.confidence,
+            dedupeKey = "k",
+            rawHash = "h",
+            deadline = pushParsed.deadlineMillis
+        )
+        val sms = NotificationText(
+            title = "10687676006812",
+            body = "【驿小哥】您好，您的中通快递7876已到枫林西路中联重科智慧产业城公寓楼，可凭3-3-4-7876到店中联公寓店提取。",
+            postTime = pushTime + 60_000L
+        )
+        val smsParsed = PickupParser.parse(sms, zone = zone)!!
+        assertEquals("中通", smsParsed.courier)
+        val merged = PickupRepository.mergeIfRicher(existing, smsParsed, sms)!!
+        assertEquals("枫林西路中联重科智慧产业城公寓楼", merged.station)
+        assertEquals("中通", merged.courier)
+        assertNull("推送噪声 deadline 应被清除", merged.deadline)
+        assertNull(merged.cabinet)
+    }
 }

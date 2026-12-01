@@ -101,16 +101,24 @@ object PickupRepository {
         deadline: Long?,
         zone: ZoneId = ZoneId.systemDefault()
     ): PickupItem? {
+        // 合并后的值：station/courier/tail 新值优先，缺失时兜底旧值
         val newStation = if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) station else existing.station
-        val newCabinet = cabinet?.takeIf { it.isNotBlank() } ?: existing.cabinet
         val newTail = tail?.takeIf { it.isNotBlank() } ?: existing.trackingTail
         val newCourier = courier?.takeIf { it.isNotBlank() } ?: existing.courier
-        val newDeadline = deadline ?: existing.deadline
-        if (completeness(newCourier, newCabinet, newTail, newStation, newDeadline) <=
-            completeness(existing.courier, existing.cabinet, existing.trackingTail, existing.station, existing.deadline)
-        ) {
-            return null
-        }
+        // 易误识别字段（cabinet/deadline）：只取新解析结果，不保留旧值
+        // — 防止旧通知（如 App 推送模板语）解析出的脏数据被新通知（干净 SMS）覆盖不掉
+        val newCabinet = cabinet?.takeIf { it.isNotBlank() }
+        val newDeadline = deadline
+
+        // 核心分比较用纯新解析值（不兜底旧值），判断的是"新通知本身是否更可信"
+        // 而不是"合并后是否更全"。否则购物 App 通知（无 courier）会因为旧记录有 courier 而被误判为同核心分
+        val rawCoreNow = coreCompleteness(courier, tail, station)
+        val coreOld = coreCompleteness(existing.courier, existing.trackingTail, existing.station)
+        val stationChanged = newStation != existing.station
+
+        if (rawCoreNow < coreOld) return null                         // 新通知核心信息更差：不覆盖
+        if (rawCoreNow == coreOld && !stationChanged) return null     // 核心分相同且 station 未变：不覆盖
+
         return existing.copy(
             code = code,
             station = newStation,
@@ -125,13 +133,11 @@ object PickupRepository {
         )
     }
 
-    /** 信息完整度：快递公司 / 柜号 / 运单尾号 / 已知驿站 / 截止日期 各计 1 分 */
-    private fun completeness(courier: String?, cabinet: String?, tail: String?, station: String, deadline: Long?): Int =
+    /** 核心字段完整度：快递公司 / 运单尾号 / 已知驿站 各计 1 分；cabinet/deadline 不计（易误识别） */
+    private fun coreCompleteness(courier: String?, tail: String?, station: String): Int =
         (if (!courier.isNullOrBlank()) 1 else 0) +
-            (if (!cabinet.isNullOrBlank()) 1 else 0) +
             (if (!tail.isNullOrBlank()) 1 else 0) +
-            (if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) 1 else 0) +
-            (if (deadline != null) 1 else 0)
+            (if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) 1 else 0)
 
     private fun startOfDay(at: Long, zone: ZoneId): Long =
         Instant.ofEpochMilli(at).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()

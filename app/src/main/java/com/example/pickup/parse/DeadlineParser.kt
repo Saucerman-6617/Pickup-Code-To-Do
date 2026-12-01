@@ -80,8 +80,9 @@ object DeadlineParser {
                 return base.toLocalDate().atTime(it.groupValues[1].toInt(), it.groupValues[2].toInt())
             }
         }
-        // 只取首个时长：避免把「0.5 元/12 小时」这类计费费率误当保管期限
-        val m = DURATION.find(s) ?: return null
+        // 只取首个时长：避免把「0.5 元/12 小时」这类计费费率误当保管期限；
+        // 「已提前1天送达」描述的是派送提前量，不是领取截止，需跳过
+        val m = DURATION.findAll(s).firstOrNull { !isEarlyDelivery(s, it.range.first) } ?: return null
         val n = m.groupValues[1].toLong()
         val total = when (m.groupValues[2]) {
             "分钟" -> base.plusMinutes(n)
@@ -90,4 +91,8 @@ object DeadlineParser {
         }
         return total.toLocalDateTime()
     }
+
+    /** 「提前N天/小时送达」是派送提前量，不是保管期限 */
+    private fun isEarlyDelivery(s: String, index: Int): Boolean =
+        s.substring(maxOf(0, index - 4), index).contains("提前")
 }
