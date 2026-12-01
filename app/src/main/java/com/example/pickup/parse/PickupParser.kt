@@ -43,17 +43,21 @@ object PickupParser {
     )
 
     // —— 运单 / 尾号 ——
+    /** 允许标签与号码之间出现「为/是」，如「运单尾号为14734」 */
     private val TAIL_REGEX = Regex(
-        """(?:运单尾号|尾号|尾数|单号后\s*\d+\s*位)\s*[：:『』【】\[(（\s]*([A-Za-z0-9]{3,6})"""
+        """(?:运单尾号|尾号|尾数|单号后\s*\d+\s*位)\s*(?:为|是)?\s*[：:『』【】\[(（\s]*([A-Za-z0-9]{3,6})"""
     )
     private val TRACKING_FULL_REGEX = Regex(
         """(?:运单号|快递单号|运单|邮件|快递)\s*[：:]?\s*([A-Za-z0-9]{8,13})"""
     )
 
     // —— 驿站 / 位置 ——
-    /** 「到达」整体作为动词消费，避免把「达」带进驿站名（如「已到达苹果产业园…」） */
+    /**
+     * 位置动词：「到达/到/至」，以及「包裹在…」中紧跟在包裹类名词后的「在」；
+     * 限定前置词，避免把任意「在」当作位置动词。
+     */
     private val S01_REGEX = Regex(
-        """(?:到达|到|至)\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
+        """(?:到达|到|至|(?<=包裹|快件|物品|快递)在)\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
     )
     private val S02_REGEX = Regex(
         """([\u4e00-\u9fa5A-Za-z0-9（）()]{0,24}?(?:驿站|代收点|自提点|快递柜|熊猫柜|号柜|超市|便利店|小卖部|门卫室|支局|邮局|速递易|云柜|兔喜))"""
@@ -302,11 +306,11 @@ object PickupParser {
         val primary = s01 ?: addr ?: s02 ?: brand ?: return null
         var result = primary
 
-        // 方位(s01) 与 点名(s02) 互补：s01 不含点名时拼上
+        // 方位(s01) 与 点名(s02) 互补：s01 不含点名时拼上；点名在前、地址在后更符合阅读习惯
         if (primary === s01 && s02 != null && !s01.contains(s02) && !s02.contains(s01) &&
             s01.length + s02.length <= 40
         ) {
-            result = s01 + s02
+            result = if (!richStation(s01) && richStation(s02)) s02 + s01 else s01 + s02
         }
         // 主名较短（多为品牌柜）时补上地址细节
         if (addr != null && !result.contains(addr) && result.length <= 8 &&
