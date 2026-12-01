@@ -28,12 +28,20 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -141,8 +149,10 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
             return@saveAll
         }
         var saved = 0
+        var duplicate = 0
+        var failed = 0
         for (f in valid) {
-            val ok = PickupRepository.addManual(
+            when (PickupRepository.addManual(
                 context.applicationContext,
                 f.code,
                 f.station,
@@ -150,14 +160,23 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                 f.tail,
                 f.courier,
                 deadline = f.deadlineMillis
-            )
-            if (ok) saved++
+            )) {
+                PickupRepository.AddResult.Inserted,
+                PickupRepository.AddResult.Updated -> saved++
+                PickupRepository.AddResult.Duplicate -> duplicate++
+                PickupRepository.AddResult.Failed -> failed++
+            }
         }
         if (saved == valid.size) {
             context.toast("已保存 $saved 条")
             onFinish()
         } else {
-            context.toast("已保存 $saved / ${valid.size} 条")
+            val parts = buildList {
+                if (saved > 0) add("成功 $saved 条")
+                if (duplicate > 0) add("$duplicate 条已存在")
+                if (failed > 0) add("$failed 条保存失败")
+            }
+            context.toast(parts.joinToString("，").ifEmpty { "保存失败" })
         }
     }
 
@@ -210,16 +229,9 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                         HorizontalDivider(color = lineGray)
                         CourierField(manualFields.courier) { manualFields = manualFields.copy(courier = it) }
                         HorizontalDivider(color = lineGray)
-                        FormField(
-                            "取件截止时间",
-                            manualFields.deadlineMillis?.let {
-                                java.time.Instant.ofEpochMilli(it)
-                                    .atZone(java.time.ZoneId.systemDefault())
-                                    .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                            }.orEmpty(),
-                            { txt -> manualFields = manualFields.copy(deadlineMillis = parseDeadline(txt)) },
-                            placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
-                        )
+                        DeadlineField(manualFields.deadlineMillis) {
+                            manualFields = manualFields.copy(deadlineMillis = it)
+                        }
                     }
                 }
                 Spacer(Modifier.height(14.dp))
@@ -298,7 +310,7 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                     enabled = manualFields.code.isNotBlank() && manualFields.station.isNotBlank(),
                     onClick = {
                         scope.launch {
-                            val ok = PickupRepository.addManual(
+                            when (PickupRepository.addManual(
                                 context.applicationContext,
                                 manualFields.code,
                                 manualFields.station,
@@ -306,12 +318,19 @@ private fun ManualAddScreen(sharedText: String, onFinish: () -> Unit) {
                                 manualFields.tail,
                                 manualFields.courier,
                                 deadline = manualFields.deadlineMillis
-                            )
-                            if (ok) {
-                                context.toast("已保存")
-                                onFinish()
-                            } else {
-                                context.toast("已存在相同取件码")
+                            )) {
+                                PickupRepository.AddResult.Inserted -> {
+                                    context.toast("已保存")
+                                    onFinish()
+                                }
+                                PickupRepository.AddResult.Updated -> {
+                                    context.toast("已更新已有取件码")
+                                    onFinish()
+                                }
+                                PickupRepository.AddResult.Duplicate ->
+                                    context.toast("保存失败：已存在相同取件码，同一天内不重复保存")
+                                PickupRepository.AddResult.Failed ->
+                                    context.toast("保存失败，请稍后重试")
                             }
                         }
                     }
@@ -387,16 +406,9 @@ private fun SingleCardEditor(
             HorizontalDivider(color = lineGray)
             CourierField(fields.courier) { onFieldsChange(fields.copy(courier = it)) }
             HorizontalDivider(color = lineGray)
-            FormField(
-                "取件截止时间",
-                fields.deadlineMillis?.let {
-                    java.time.Instant.ofEpochMilli(it)
-                        .atZone(java.time.ZoneId.systemDefault())
-                        .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                }.orEmpty(),
-                { txt -> onFieldsChange(fields.copy(deadlineMillis = parseDeadline(txt))) },
-                placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
-            )
+            DeadlineField(fields.deadlineMillis) {
+                onFieldsChange(fields.copy(deadlineMillis = it))
+            }
         }
     }
 }
@@ -440,23 +452,130 @@ private fun CourierField(value: String, onSelect: (String) -> Unit) {
     }
 }
 
-/** 解析截止时间文本为毫秒。接受 yyyy-MM-dd HH:mm / yyyy/MM/dd HH:mm / yyyy-MM-dd / 空；非法或空返回 null */
-private fun parseDeadline(txt: String): Long? {
-    val s = txt.trim()
-    if (s.isBlank()) return null
-    val z = java.time.ZoneId.systemDefault()
-    val normalized = s.replace('/', '-')
-    return try {
-        java.time.LocalDateTime.parse(
-            normalized,
-            java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
-        ).atZone(z).toInstant().toEpochMilli()
-    } catch (_: Exception) {
-        try {
-            java.time.LocalDate.parse(
-                normalized,
-                java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd")
-            ).atTime(java.time.LocalTime.of(23, 59)).atZone(z).toInstant().toEpochMilli()
-        } catch (_: Exception) { null }
+/**
+ * 取件截止时间选择：点击先选日期再选时间，避免手动输入格式出错。
+ * 值为毫秒时间戳；null 表示未设置截止时间。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun DeadlineField(value: Long?, onValueChange: (Long?) -> Unit) {
+    val zone = java.time.ZoneId.systemDefault()
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+    var pickedDateMillis by remember { mutableStateOf<Long?>(null) }
+
+    val display = value?.let {
+        java.time.Instant.ofEpochMilli(it).atZone(zone)
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+    }
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { showDatePicker = true }
+            .padding(start = 18.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text("取件截止时间", fontSize = 13.sp, color = inkTertiary)
+            Spacer(Modifier.height(6.dp))
+            Text(
+                display ?: "点击选择日期和时间（选填）",
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Medium,
+                color = if (display == null) inkTertiary.copy(alpha = 0.7f) else ink
+            )
+        }
+        if (value != null) {
+            Text(
+                "清除",
+                fontSize = 13.sp,
+                color = inkTertiary,
+                modifier = Modifier
+                    .clickable { onValueChange(null) }
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
+            )
+        }
+        Icon(
+            Icons.Filled.KeyboardArrowDown,
+            contentDescription = "选择取件截止时间",
+            tint = inkTertiary,
+            modifier = Modifier.size(22.dp)
+        )
+    }
+
+    if (showDatePicker) {
+        // DatePicker 使用 UTC 零点表示日期，需要先换算
+        val initialDateMillis = value?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalDate()
+                .atStartOfDay(java.time.ZoneOffset.UTC)
+                .toInstant().toEpochMilli()
+        }
+        val dateState = rememberDatePickerState(initialSelectedDateMillis = initialDateMillis)
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(
+                    enabled = dateState.selectedDateMillis != null,
+                    onClick = {
+                        dateState.selectedDateMillis?.let {
+                            pickedDateMillis = it
+                            showDatePicker = false
+                            showTimePicker = true
+                        }
+                    }
+                ) { Text("下一步") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("取消") }
+            }
+        ) {
+            DatePicker(state = dateState)
+        }
+    }
+
+    if (showTimePicker) {
+        // 已有时间则沿用，否则默认当前时间
+        val existingTime = value?.let {
+            java.time.Instant.ofEpochMilli(it).atZone(zone).toLocalTime()
+        }
+        val nowTime = java.time.LocalTime.now()
+        val timeState = rememberTimePickerState(
+            initialHour = existingTime?.hour ?: nowTime.hour,
+            initialMinute = existingTime?.minute ?: nowTime.minute,
+            is24Hour = true
+        )
+        TimePickerDialog(
+            onDismissRequest = { showTimePicker = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val date = pickedDateMillis?.let {
+                            java.time.Instant.ofEpochMilli(it)
+                                .atZone(java.time.ZoneOffset.UTC)
+                                .toLocalDate()
+                        }
+                        if (date != null) {
+                            onValueChange(
+                                date.atTime(timeState.hour, timeState.minute)
+                                    .atZone(zone)
+                                    .toInstant()
+                                    .toEpochMilli()
+                            )
+                        }
+                        showTimePicker = false
+                    }
+                ) { Text("确定") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("取消") }
+            },
+            title = { Text("选择截止时间") }
+        ) {
+            TimePicker(state = timeState)
+        }
     }
 }

@@ -136,7 +136,22 @@ object PickupRepository {
     private fun startOfDay(at: Long, zone: ZoneId): Long =
         Instant.ofEpochMilli(at).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
 
-    /** 手动新增（含粘贴/分享导入），返回 false 表示同码已存在且无新增信息 */
+    /** 手动新增结果，用于向用户提示保存失败的具体原因 */
+    sealed interface AddResult {
+        /** 新增成功 */
+        data object Inserted : AddResult
+
+        /** 同码记录已存在，但本次信息更完整，已覆盖更新 */
+        data object Updated : AddResult
+
+        /** 同码记录已存在且没有新增信息，未重复保存 */
+        data object Duplicate : AddResult
+
+        /** 数据库写入失败 */
+        data object Failed : AddResult
+    }
+
+    /** 手动新增（含粘贴/分享导入），返回具体保存结果 */
     suspend fun addManual(
         context: Context,
         code: String,
@@ -145,7 +160,7 @@ object PickupRepository {
         tail: String?,
         courier: String?,
         deadline: Long? = null
-    ): Boolean {
+    ): AddResult {
         val now = System.currentTimeMillis()
         val dao = dao(context)
         val zone = ZoneId.systemDefault()
@@ -171,10 +186,10 @@ object PickupRepository {
                 rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
                 deadline = deadline,
                 zone = zone
-            ) ?: return false
+            ) ?: return AddResult.Duplicate
             dao.update(merged)
             WidgetRefresher.refresh(context)
-            return true
+            return AddResult.Updated
         }
         val item = PickupItem(
             code = trimmedCode,
@@ -191,8 +206,12 @@ object PickupRepository {
             deadline = deadline
         )
         val id = dao.insert(item)
-        if (id > 0) WidgetRefresher.refresh(context)
-        return id > 0
+        return if (id > 0) {
+            WidgetRefresher.refresh(context)
+            AddResult.Inserted
+        } else {
+            AddResult.Failed
+        }
     }
 
     suspend fun markTaken(context: Context, id: Long) {
