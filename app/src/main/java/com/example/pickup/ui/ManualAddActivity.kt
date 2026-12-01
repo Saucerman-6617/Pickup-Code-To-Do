@@ -459,7 +459,7 @@ private fun CourierField(value: String, onSelect: (String) -> Unit) {
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun DeadlineField(value: Long?, onValueChange: (Long?) -> Unit) {
+internal fun DeadlineField(value: Long?, onValueChange: (Long?) -> Unit) {
     val zone = java.time.ZoneId.systemDefault()
     val ink = MaterialTheme.colorScheme.onSurface
     val inkTertiary = pickupColors().inkTertiary

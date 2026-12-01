@@ -725,7 +725,8 @@ private fun UncertainGroup(
                         )
                         Text(item.station, fontSize = 13.sp, color = inkSecondary)
                     }
-                    Text("确认 ›", fontSize = 14.sp, color = brandBlue)
+                    // 与上方待取卡片「已取 ›」的右缘对齐：卡片内边距 18+6=24dp，本组仅 14dp，补 10dp
+                    Text("确认 ›", fontSize = 14.sp, color = brandBlue, modifier = Modifier.padding(end = 10.dp))
                 }
                 if (index != items.lastIndex) {
                     HorizontalDivider(color = lineGray)
@@ -846,30 +847,7 @@ private fun EditItemDialog(
     var cabinet by remember { mutableStateOf(item.cabinet.orEmpty()) }
     var tail by remember { mutableStateOf(item.trackingTail.orEmpty()) }
     var courier by remember { mutableStateOf(item.courier.orEmpty()) }
-    var deadlineText by remember {
-        val v = item.deadline?.let {
-            java.time.Instant.ofEpochMilli(it)
-                .atZone(java.time.ZoneId.systemDefault())
-                .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-        }.orEmpty()
-        mutableStateOf(v)
-    }
-
-    fun parseDeadline(txt: String): Long? {
-        val s = txt.trim()
-        if (s.isBlank()) return null
-        val z = java.time.ZoneId.systemDefault()
-        val norm = s.replace('/', '-')
-        return runCatching {
-            java.time.LocalDateTime.parse(norm, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
-                .atZone(z).toInstant().toEpochMilli()
-        }.getOrElse {
-            runCatching {
-                java.time.LocalDate.parse(norm, java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd"))
-                    .atTime(java.time.LocalTime.of(23, 59)).atZone(z).toInstant().toEpochMilli()
-            }.getOrNull()
-        }
-    }
+    var deadline by remember { mutableStateOf(item.deadline) }
 
     UiDialog(onDismiss = onDismiss) {
         Text("编辑取件码", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
@@ -884,12 +862,7 @@ private fun EditItemDialog(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         FormField("快递公司", courier, { courier = it })
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        FormField(
-            "取件截止时间",
-            deadlineText,
-            { deadlineText = it },
-            placeholder = "选填，如 2026-12-02 18:00，留空不设截止"
-        )
+        DeadlineField(deadline, { deadline = it })
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlineButton("取消", modifier = Modifier.weight(1f), onClick = onDismiss)
@@ -905,7 +878,7 @@ private fun EditItemDialog(
                             cabinet = cabinet.trim().ifBlank { null },
                             trackingTail = tail.trim().ifBlank { null },
                             courier = courier.trim().ifBlank { null },
-                            deadline = parseDeadline(deadlineText)
+                            deadline = deadline
                         )
                     )
                 }
