@@ -116,25 +116,42 @@ class MainActivity : ComponentActivity() {
 private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
 
-/** 列表小字行：尾号/快递/柜号 · (截止时间逾期) · 添加时间；整行始终显示，deadline 存在时才追加逾期段 */
-private fun PickupItem.detailLine(): String {
+/**
+ * 列表小字行：尾号/快递/柜号 · 截止时间 · 添加时间。
+ * deadline 已逾期时，"已逾期" 三个字用红色加粗高亮。
+ *
+ * 返回 AnnotatedString 而非 String，调用方可直接喂给 Text() 组件。
+ */
+private fun PickupItem.detailLine(): androidx.compose.ui.text.AnnotatedString {
     val head = buildList {
         trackingTail?.let { add("尾号 $it") }
         courier?.let { add(it) }
         cabinet?.let { if (!station.contains(it)) add(it) }
     }
-    val deadlinePart = deadline?.let {
-        java.time.Instant.ofEpochMilli(it)
-            .atZone(java.time.ZoneId.systemDefault())
-            .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.CHINA)) + "逾期"
-    }
+    val deadline = com.example.pickup.util.TimeText.deadline(deadline)
     val relative = com.example.pickup.util.TimeText.relative(receivedAt)
-    val all = buildList {
+    val parts = buildList<String> {
         if (head.isNotEmpty()) add(head.joinToString(" · "))
-        deadlinePart?.let { add(it) }
+        deadline?.let { add(it.fullText) }
         add(relative)
     }
-    return all.joinToString(" · ")
+    val full = parts.joinToString(" · ")
+    if (deadline == null || !deadline.isOverdue) {
+        return androidx.compose.ui.text.AnnotatedString(full)
+    }
+    val idx = full.indexOf(deadline.label)
+    if (idx < 0) return androidx.compose.ui.text.AnnotatedString(full)
+    return androidx.compose.ui.text.buildAnnotatedString {
+        append(full)
+        addStyle(
+            androidx.compose.ui.text.SpanStyle(
+                color = androidx.compose.ui.graphics.Color(0xFFE53935.toInt()),
+                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
+            ),
+            idx,
+            idx + deadline.label.length
+        )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)

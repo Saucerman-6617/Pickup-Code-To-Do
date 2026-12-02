@@ -26,4 +26,37 @@ object TimeText {
 
     fun clock(at: Long): String =
         clock.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
+
+    /**
+     * 取件截止时间展示的结构化结果。
+     * - isOverdue = true  → fullText = "已逾期 MM-dd HH:mm"，label = "已逾期"
+     * - isOverdue = false → fullText = "截止 MM-dd HH:mm"，label = "截止"
+     *
+     * UI 层根据 isOverdue 决定是否把 label 片段高亮为红色。
+     */
+    data class DeadlineDisplay(
+        val isOverdue: Boolean,
+        val label: String,
+        val timeText: String,
+        val fullText: String
+    )
+
+    /**
+     * 取件截止时间展示。
+     * - null 表示未设截止，返回 null（调用方跳过）
+     * - 否则返回结构化 DeadlineDisplay，UI 层按 isOverdue 渲染颜色。
+     */
+    fun deadline(deadlineMillis: Long?, nowMillis: Long = System.currentTimeMillis()): DeadlineDisplay? {
+        if (deadlineMillis == null) return null
+        val zone = ZoneId.systemDefault()
+        val overdue = deadlineMillis <= nowMillis
+        val label = if (overdue) "已逾期" else "截止"
+        val time = monthDay.format(Instant.ofEpochMilli(deadlineMillis).atZone(zone))
+        return DeadlineDisplay(
+            isOverdue = overdue,
+            label = label,
+            timeText = time,
+            fullText = "$label $time"
+        )
+    }
 }

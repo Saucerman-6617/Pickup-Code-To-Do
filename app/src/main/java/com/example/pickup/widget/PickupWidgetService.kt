@@ -3,6 +3,9 @@ package com.example.pickup.widget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.text.Spannable
+import android.text.SpannableString
+import android.text.style.ForegroundColorSpan
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
@@ -85,23 +88,36 @@ class PickupViewsFactory(
         }
     }
 
-    private fun buildMeta(item: PickupItem): String {
+    /**
+     * 小组件 meta 行：尾号/快递 · 截止时间 · 相对时间。
+     * deadline 已逾期时，"已逾期" 三个字用红色（0xFFE53935）高亮。
+     *
+     * 返回 CharSequence 以便 RemoteViews.setTextViewText 兼容 String 和 SpannableString。
+     */
+    private fun buildMeta(item: PickupItem): CharSequence {
         val head = buildList {
             item.trackingTail?.let { add("尾号 $it") }
             item.courier?.let { add(it) }
         }
-        val deadlinePart = item.deadline?.let {
-            java.time.Instant.ofEpochMilli(it)
-                .atZone(java.time.ZoneId.systemDefault())
-                .format(java.time.format.DateTimeFormatter.ofPattern("MM-dd HH:mm", java.util.Locale.CHINA)) + "逾期"
-        }
+        val deadline = TimeText.deadline(item.deadline)
         val relative = TimeText.relative(item.receivedAt)
-        val all = buildList {
+        val parts = buildList<String> {
             if (head.isNotEmpty()) add(head.joinToString(" · "))
-            deadlinePart?.let { add(it) }
+            deadline?.let { add(it.fullText) }
             add(relative)
         }
-        return all.joinToString(" · ")
+        val joined = parts.joinToString(" · ")
+        if (deadline == null || !deadline.isOverdue) return joined
+        val idx = joined.indexOf(deadline.label)
+        if (idx < 0) return joined
+        val spannable = SpannableString(joined)
+        spannable.setSpan(
+            ForegroundColorSpan(0xFFE53935.toInt()),
+            idx,
+            idx + deadline.label.length,
+            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        return spannable
     }
 
     override fun onDestroy() {
