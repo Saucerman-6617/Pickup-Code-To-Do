@@ -28,17 +28,8 @@ object PickupRepository {
         if (parsed.confidence < 0.6f) return false
         val dao = dao(context)
         val zone = ZoneId.systemDefault()
-        // 入库前校验：同一天内相同取件码只保留一条
         val from = startOfDay(text.postTime, zone)
         val to = from + TimeUnit.DAYS.toMillis(1) - 1
-        val existing = dao.findByCodeWithin(parsed.code.trim(), from, to)
-        if (existing.isNotEmpty()) {
-            // 已有同码记录：信息更全时用新解析结果覆盖原记录（状态保持不变），否则不生成
-            val merged = mergeIfRicher(existing.first(), parsed, text, zone) ?: return false
-            dao.update(merged)
-            AppSettings.get(context).lastCollectAt = System.currentTimeMillis()
-            return true
-        }
         val status = if (parsed.confidence >= 0.8f) {
             PickupItem.STATUS_PENDING
         } else {
@@ -58,11 +49,15 @@ object PickupRepository {
             rawHash = Hash.sha256(text.merged.trim()),
             deadline = parsed.deadlineMillis
         )
-        val id = dao.insert(item)
-        if (id > 0) {
+        // upsertIfCodeWithin 同一 SQLite 事务内完成 find + (update if exists | insert if absent)，
+        // 消除 Repository 层 "先查后插" 的极窄竞态窗口。
+        val rowId = dao.upsertIfCodeWithin(item, from, to) { existing ->
+            mergeIfRicher(existing, parsed, text, zone)
+        }
+        if (rowId != PickupDao.UpsertResult.Skipped) {
             AppSettings.get(context).lastCollectAt = System.currentTimeMillis()
         }
-        return id > 0
+        return rowId != PickupDao.UpsertResult.Skipped
     }
 
     /**
@@ -175,28 +170,8 @@ object PickupRepository {
         val trimmedCabinet = cabinet?.trim()?.ifBlank { null }
         val trimmedTail = tail?.trim()?.ifBlank { null }
         val trimmedCourier = courier?.trim()?.ifBlank { null }
-        // 入库前校验：同一天内相同取件码只保留一条
         val from = startOfDay(now, zone)
         val to = from + TimeUnit.DAYS.toMillis(1) - 1
-        val existing = dao.findByCodeWithin(trimmedCode, from, to)
-        if (existing.isNotEmpty()) {
-            val merged = mergeFieldsIfRicher(
-                existing = existing.first(),
-                code = trimmedCode,
-                station = trimmedStation,
-                cabinet = trimmedCabinet,
-                tail = trimmedTail,
-                courier = trimmedCourier,
-                sourcePkg = "manual",
-                confidence = 1f,
-                rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
-                deadline = deadline,
-                zone = zone
-            ) ?: return AddResult.Duplicate
-            dao.update(merged)
-            WidgetRefresher.refresh(context)
-            return AddResult.Updated
-        }
         val item = PickupItem(
             code = trimmedCode,
             station = trimmedStation,
@@ -211,12 +186,26 @@ object PickupRepository {
             rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
             deadline = deadline
         )
-        val id = dao.insert(item)
-        return if (id > 0) {
-            WidgetRefresher.refresh(context)
-            AddResult.Inserted
-        } else {
-            AddResult.Failed
+        val result = dao.upsertIfCodeWithin(item, from, to) { existing ->
+            mergeFieldsIfRicher(
+                existing = existing,
+                code = trimmedCode,
+                station = trimmedStation,
+                cabinet = trimmedCabinet,
+                tail = trimmedTail,
+                courier = trimmedCourier,
+                sourcePkg = "manual",
+                confidence = 1f,
+                rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+                deadline = deadline,
+                zone = zone
+            )
+        }
+        WidgetRefresher.refresh(context)
+        return when (result) {
+            is PickupDao.UpsertResult.Inserted -> AddResult.Inserted
+            is PickupDao.UpsertResult.Updated -> AddResult.Updated
+            PickupDao.UpsertResult.Skipped -> AddResult.Duplicate
         }
     }
 

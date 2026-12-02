@@ -82,10 +82,6 @@ class ManualAddActivity : ComponentActivity() {
     }
 }
 
-private val COURIERS = listOf(
-    "顺丰", "中通", "圆通", "韵达", "申通", "百世", "极兔", "京东", "邮政", "EMS", "丰巢", "菜鸟"
-)
-
 private fun ParseResult.toFields(): Fields = Fields(
     code = code,
     station = station,
@@ -440,7 +436,7 @@ private fun CourierField(value: String, onSelect: (String) -> Unit) {
             Icon(Icons.Filled.KeyboardArrowDown, contentDescription = null, tint = inkTertiary, modifier = Modifier.size(22.dp))
         }
         DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-            COURIERS.forEach { courier ->
+            com.example.pickup.parse.RuleSet.COURIERS.forEach { courier ->
                 DropdownMenuItem(
                     text = { Text(courier) },
                     onClick = {

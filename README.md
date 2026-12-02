@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.4（versionCode 5）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.6（versionCode 7）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.4）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.6）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
 
 ---
 
@@ -32,7 +32,7 @@
 - **自动监听识别** — 通过 `NotificationListenerService` 监听通知，经「诈骗 / 负面词 → 正面词 → 取件码信号」过滤后解析，提取取件码、驿站名、柜号 / 区号、运单尾号、快递公司与取件截止时间
 - **正文优先解析** — 驿站 / 截止时间 / 柜号 / 运单尾号优先从通知**正文**提取，避免 App 推送标题模板语（如「你的包裹已放至自提柜/代收点」）污染解析结果；标题仅在正文为空或正文提不出结果时兜底
 - **一条消息多个取件码** — 短信或通知包含多个取件码时逐条生成待办，同一个通知内的重复码自动合并
-- **截止时间识别** — 支持绝对时间（`2026-12-05 18:00`）、相对时间（`今日22:00前`、`明晚8点`、`48小时内`、`3日内`）折算，并标记已逾期；自动跳过「提前N天/小时送达」这类派送提前量，避免误识别为截止时间；未识别到截止时间的条目不显示日期
+- **截止时间识别** — 支持绝对时间（`2026-12-05 18:00`）、相对时间（`今日22:00前`、`明晚8点`、`48小时内`、`3日内`）折算；未识别到截止时间的条目不显示日期；**已逾期的取件码在首页和桌面小组件中「已逾期」三个字会用红色加粗高亮**，与未到期的灰色「截止」标签形成显著区分
 - **驿站名清洗** — 过滤「已到达」「已到站」等动词噪声，支持「包裹在 + 地址」句式并与平台点名合并；保留强关键词后紧跟的括号门店名（如「驿收发驿站(中联公寓店)」），避免驿站名缺地址或多前缀
 - **合并去噪** — 同取件码重复到达时，合并逻辑只在新通知更可信时覆盖；容易被模板语误识别的字段（柜号 / 截止时间）只取新解析值，不再兜底旧记录，防止脏数据赖着不走
 - **疑似待确认** — 驿站未知或置信度较低的解析结果进入「疑似」区，人工确认后才转为待取，避免误入库
@@ -123,12 +123,12 @@
 |------|------|
 | 语言 / 构建 | Kotlin 2.4.10、AGP 9.5.1、KSP 2.3.14、Gradle 9.9.3（Wrapper 走腾讯云镜像） |
 | UI | Jetpack Compose（BOM 2025.10.01）+ Material3，Compose Material Icons |
-| 数据层 | Room 2.7.2（`@Entity` + `@Dao` + `@Database`），SharedPreferences 存设置，DataStore 1.1.7 存自定义规则 |
+| 数据层 | Room 2.7.2（`@Entity` + `@Dao` + `@Database` + 显式 `Migration`），SharedPreferences 存设置，DataStore 1.1.7 存自定义规则；**每次 schema 升级都提供显式 Migration，不再静默 destructive 清空数据** |
 | 通知监听 | `NotificationListenerService` + `SourceFilter` 三重过滤 |
 | 解析器 | 纯 Kotlin 正则规则链（`RuleSet` + `PickupParser` + `DeadlineParser` + `UserRule`） |
 | 桌面组件 | `AppWidgetProvider` + `RemoteViewsService` / `RemoteViewsFactory` |
-| 后台任务 | WorkManager 2.10.5，每 24 小时执行归档与清理 |
-| 去重 | `dedupeKey = SHA-256(code + station + trackingTail + yyyyMMdd)` + Room 唯一索引 |
+| 后台任务 | WorkManager 2.10.5，每 24h（6h 弹性窗口）执行归档与清理，无网络/充电约束 |
+| 去重 | `dedupeKey = SHA-256(code + station + trackingTail + yyyyMMdd)` + Room 唯一索引 + `@Transaction upsertIfCodeWithin` 原子操作，彻底消除"先查后插"竞态 |
 
 ---
 

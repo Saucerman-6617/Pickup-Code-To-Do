@@ -140,7 +140,13 @@ object ListenerHealth {
     }
 
     fun markConnected(context: Context) {
-        AppSettings.get(context).lastConnectedAt = System.currentTimeMillis()
+        // 节流：至少间隔 60s 才写一次 SP，避免 onListenerConnected 频繁回调（ROM 重绑、ADB 触发）
+        AppSettings.get(context).let { settings ->
+            val now = System.currentTimeMillis()
+            if (now - settings.lastConnectedAt > 60_000) {
+                settings.lastConnectedAt = now
+            }
+        }
     }
 
     fun markDisconnected() {

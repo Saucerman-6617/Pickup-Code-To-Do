@@ -4,8 +4,10 @@ import android.content.Context
 import androidx.room.Database
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 2, exportSchema = false)
+@Database(entities = [PickupItem::class], version = 3, exportSchema = false)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -14,6 +16,57 @@ abstract class PickupDatabase : RoomDatabase() {
         @Volatile
         private var instance: PickupDatabase? = null
 
+        /**
+         * v2 → v3：移除死字段 address（全链路从未写入，无数据丢失风险）。
+         * SQLite 在 Android 12 以下不支持 ALTER TABLE DROP COLUMN，
+         * 因此用 "建不带 address 的新表 → 数据复制 → 删旧表 → 重命名" 的方式。
+         */
+        private val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS pickup_items_new (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        code TEXT NOT NULL,
+                        station TEXT NOT NULL,
+                        cabinet TEXT,
+                        trackingTail TEXT,
+                        courier TEXT,
+                        sourcePkg TEXT NOT NULL,
+                        receivedAt INTEGER NOT NULL,
+                        status INTEGER NOT NULL DEFAULT 0,
+                        confidence REAL NOT NULL DEFAULT 1.0,
+                        dedupeKey TEXT NOT NULL,
+                        rawHash TEXT NOT NULL,
+                        deadline INTEGER,
+                        note TEXT
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT INTO pickup_items_new
+                        (id, code, station, cabinet, trackingTail, courier,
+                         sourcePkg, receivedAt, status, confidence,
+                         dedupeKey, rawHash, deadline, note)
+                    SELECT
+                        id, code, station, cabinet, trackingTail, courier,
+                        sourcePkg, receivedAt, status, confidence,
+                        dedupeKey, rawHash, deadline, note
+                    FROM pickup_items
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE IF EXISTS pickup_items")
+                db.execSQL("ALTER TABLE pickup_items_new RENAME TO pickup_items")
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS index_pickup_items_dedupeKey
+                    ON pickup_items(dedupeKey)
+                    """.trimIndent()
+                )
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -21,7 +74,9 @@ abstract class PickupDatabase : RoomDatabase() {
                     PickupDatabase::class.java,
                     "pickup.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    .addMigrations(MIGRATION_2_3)
+                    // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
+                    // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
                     .build().also { instance = it }
             }
     }

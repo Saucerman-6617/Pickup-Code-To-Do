@@ -4,6 +4,7 @@ import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Update
 import kotlinx.coroutines.flow.Flow
 
@@ -44,6 +45,40 @@ interface PickupDao {
 
     @Update
     suspend fun update(item: PickupItem)
+
+    /**
+     * 原子的 upsert：同一事务内先查同码记录，存在则调用 [onExisting] 生成合并后结果再 update；
+     * 不存在则直接 insert。Room @Transaction 在 SQLite WAL 下保证串行，
+     * 消除了 Repository 层 "先查后插" 的极窄竞态窗口。
+     *
+     * @return Inserted(rowId) — 新建记录
+     *         Updated(id)    — 已有记录，信息更全，已覆盖
+     *         Skipped        — 已有记录且无新信息，跳过
+     */
+    @Transaction
+    suspend fun upsertIfCodeWithin(
+        item: PickupItem,
+        from: Long,
+        to: Long,
+        onExisting: suspend (PickupItem) -> PickupItem?
+    ): UpsertResult {
+        val existing = findByCodeWithin(item.code, from, to)
+        return if (existing.isNotEmpty()) {
+            val merged = onExisting(existing.first()) ?: return UpsertResult.Skipped
+            update(merged)
+            UpsertResult.Updated(merged.id)
+        } else {
+            val id = insert(item)
+            if (id > 0) UpsertResult.Inserted(id) else UpsertResult.Skipped
+        }
+    }
+
+    /** upsertIfCodeWithin 的结构化返回值 */
+    sealed interface UpsertResult {
+        data class Inserted(val rowId: Long) : UpsertResult
+        data class Updated(val id: Long) : UpsertResult
+        data object Skipped : UpsertResult
+    }
 
     @Query("UPDATE pickup_items SET status = :status WHERE id = :id")
     suspend fun setStatus(id: Long, status: Int)

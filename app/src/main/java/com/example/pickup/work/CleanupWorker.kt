@@ -22,7 +22,12 @@ class CleanupWorker(context: Context, params: WorkerParameters) : CoroutineWorke
         private const val NAME = "pickup_cleanup"
 
         fun schedule(context: Context) {
-            val request = PeriodicWorkRequestBuilder<CleanupWorker>(24, TimeUnit.HOURS)
+            val request = PeriodicWorkRequestBuilder<CleanupWorker>(
+                24, TimeUnit.HOURS,
+                // 清理任务不是紧急的，6h 弹性窗口让系统能在 Doze 维护窗口里稳定调度，
+                // 避免默认 12h flex 导致的"周期到了但等不到执行窗口"。
+                6, TimeUnit.HOURS
+            )
                 .setConstraints(Constraints.Builder().setRequiresDeviceIdle(false).build())
                 .build()
             WorkManager.getInstance(context)

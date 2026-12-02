@@ -27,8 +27,8 @@ android {
         applicationId = "com.example.pickup"
         minSdk = 26
         targetSdk = 36
-        versionCode = 6
-        versionName = "1.1.5"
+        versionCode = 7
+        versionName = "1.1.6"
     }
 
     signingConfigs {

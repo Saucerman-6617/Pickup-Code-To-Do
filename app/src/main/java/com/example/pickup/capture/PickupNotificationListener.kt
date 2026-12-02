@@ -45,14 +45,16 @@ class PickupNotificationListener : NotificationListenerService() {
     }
 
     private suspend fun ingest(text: NotificationText) {
-        val rules = runCatching { ruleStore.current() }.getOrDefault(emptyList())
-        val results = PickupParser.parseAll(text, rules)
-        if (results.isEmpty()) return
-        var inserted = false
-        for (parsed in results) {
-            if (PickupRepository.insertIfAbsent(this, parsed, text)) inserted = true
+        runCatching {
+            val rules = runCatching { ruleStore.current() }.getOrDefault(emptyList())
+            val results = PickupParser.parseAll(text, rules)
+            if (results.isEmpty()) return@runCatching
+            var inserted = false
+            for (parsed in results) {
+                if (PickupRepository.insertIfAbsent(applicationContext, parsed, text)) inserted = true
+            }
+            if (inserted) WidgetRefresher.refresh(applicationContext)
         }
-        if (inserted) WidgetRefresher.refresh(this)
     }
 
     /** 首次连接时对通知栏仍存在的取件通知做一次补偿，去重键保证幂等 */
@@ -62,18 +64,20 @@ class PickupNotificationListener : NotificationListenerService() {
         scope.launch {
             var inserted = false
             for (sbn in active) {
-                val text = NotificationText.from(sbn) ?: continue
-                if (!SourceFilter.isPickupCandidate(text)) continue
-                if (text.isRedacted()) continue
-                if (ListenerHealth.alreadySeen(sbn)) continue
-                val rules = runCatching { ruleStore.current() }.getOrDefault(emptyList())
-                for (parsed in PickupParser.parseAll(text, rules)) {
-                    if (PickupRepository.insertIfAbsent(this@PickupNotificationListener, parsed, text)) {
-                        inserted = true
+                runCatching {
+                    val text = NotificationText.from(sbn) ?: return@runCatching
+                    if (!SourceFilter.isPickupCandidate(text)) return@runCatching
+                    if (text.isRedacted()) return@runCatching
+                    if (ListenerHealth.alreadySeen(sbn)) return@runCatching
+                    val rules = runCatching { ruleStore.current() }.getOrDefault(emptyList())
+                    for (parsed in PickupParser.parseAll(text, rules)) {
+                        if (PickupRepository.insertIfAbsent(applicationContext, parsed, text)) {
+                            inserted = true
+                        }
                     }
                 }
             }
-            if (inserted) WidgetRefresher.refresh(this@PickupNotificationListener)
+            if (inserted) WidgetRefresher.refresh(applicationContext)
         }
     }
 

@@ -20,7 +20,6 @@ data class PickupItem(
     val trackingTail: String? = null,
     /** 快递公司 */
     val courier: String? = null,
-    val address: String? = null,
     /** 通知来源包名（仅用于展示角标与排查） */
     val sourcePkg: String,
     /** 通知 postTime / 解析时间 */
