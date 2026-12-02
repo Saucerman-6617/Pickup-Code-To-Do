@@ -26,14 +26,15 @@ object PickupParser {
     private val COURIERS = RuleSet.COURIERS
 
     // —— 取件码候选提取 ——
-    /** 显式标签：取件码/取货码/取件密码…，允许标签与码之间出现「分别为」及括号包裹 */
+    /** 显式标签：取件码/取货码/提取码/提货码/自提码/取件号…，允许标签与码之间出现「分别为」及括号包裹。
+     *  分隔符同时兼容普通连字符 - (U+002D)、EN DASH – (U+2013)、EM DASH — (U+2014)。 */
     private val CODE_LABEL_REGEX = Regex(
-        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?\s*([A-Za-z0-9][A-Za-z0-9\-–]{1,19})"""
+        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号|提取码|自提码|取件号|提货码)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?\s*([A-Za-z0-9][A-Za-z0-9\-\u2013\u2014]{1,19})"""
     )
 
-    /** 凭 X 到/取/领/提 */
+    /** 凭 X 到/取/领/提 —— 同样兼容三种横线分隔符 */
     private val PING_REGEX = Regex(
-        """凭\s*([A-Za-z0-9][A-Za-z0-9\-–]{1,19})\s*(?:到|至|取|领|提)"""
+        """凭\s*([A-Za-z0-9][A-Za-z0-9\-\u2013\u2014]{1,19})\s*(?:到|至|取|领|提)"""
     )
 
     /** 括号 / ## 包裹的纯数字码（无标签时也抓，随后与运单互斥） */
@@ -42,9 +43,9 @@ object PickupParser {
     /** 编号标签：弱信号短码（2~5 位），需位置线索才接受 */
     private val BIANHAO_REGEX = Regex("""(?:快件编号|包裹编号|编号)\s*[：:]?\s*(\d{2,5})""")
 
-    /** 裸段码：区-架-层-序号 / 区-架-序号，排除被前后数字/字母/连字符粘连的截断 */
+    /** 裸段码：区-架-层-序号 / 区-架-序号，兼容三种横线；排除被前后数字/字母/连字符粘连的截断 */
     private val SEGMENT_REGEX = Regex(
-        """(?<![\w\-–])([A-Za-z]?\d{1,3}-\d{1,3}-\d{1,3}-\d{1,6}|[A-Za-z]?\d{1,3}-\d{1,3}-\d{1,6})(?![\w\-–])"""
+        """(?<![\w\-\u2013\u2014])([A-Za-z]?\d{1,3}[\-\u2013\u2014]\d{1,3}[\-\u2013\u2014]\d{1,3}[\-\u2013\u2014]\d{1,6}|[A-Za-z]?\d{1,3}[\-\u2013\u2014]\d{1,3}[\-\u2013\u2014]\d{1,6})(?![\w\-\u2013\u2014])"""
     )
 
     // —— 运单 / 尾号 ——
@@ -58,10 +59,19 @@ object PickupParser {
     /**
      * 承运标签词紧跟 3~5 位短数字，后跟位置/取件动词。
      * 覆盖邮政官方「您的快递8501已暂存」这类裸尾号写法。
-     * 后面的位置动词（暂存/存放/到/取件…）用于跟取件码里的纯数字（如取件码1234）区分。
+     * 位置动词前带可选前缀「已」（已暂存/已存放/已到达），不带前缀的裸动词（暂存/到达）同样匹配。
+     * 后面的位置动词用于跟取件码里的纯数字（如取件码1234）区分。
      */
     private val TRACKING_SHORT_REGEX = Regex(
-        """(?:快递|包裹|快件|邮件|速递)\s*(\d{3,5})\s*(?=(?:暂存|存放|放置|存放在|已到达|已到|到|至|在|取件|取|领|提|凭))"""
+        """(?:快递|包裹|快件|邮件|速递)\s*(\d{3,5})\s*(?=(?:已?(?:暂存|存放|放置|存放在|到达|到|至|在)|取件|取|领|提|凭))"""
+    )
+
+    /**
+     * 数字前置反向结构：「您的2097包裹已存放」这类。
+     * 承运词在数字之后，后面跟位置动词确认上下文。
+     */
+    private val TRACKING_SHORT_PRE_REGEX = Regex(
+        """您\s*的?\s*(\d{3,5})\s*(?:包裹|快件|快递|邮件|速递)\s*(?=(?:已?(?:暂存|存放|放置|存放在|到达|到|至|在)|取件|取|领|提|凭))"""
     )
 
     // —— 驿站 / 位置 ——
@@ -279,10 +289,13 @@ object PickupParser {
         if (!CODE_PATTERN.matches(code)) return false
         if (code in trackingVals && !labeled) return false    // 裸命中运单号则排除
         if (code.all { it.isDigit() }) {
-            // 短码（2~5 位）需强上下文：凭…取 或 编号 + 位置线索，否则视为截断/噪声（BC-02）
+            // 短码（2~5 位）需强上下文，否则视为截断/噪声（BC-02）：
+            //  - 显式标签命中（labeled=true，如"取件码57962"）：**无条件接受**
+            //  - 凭…取（PING_REGEX）或 显式编号标签 + 位置线索：接受
+            //  - 裸数字（无标签）且有位置线索：也接受（菜鸟驿站常在正文只裸写"请凭1234取"）
             return when (code.length) {
                 in 6..20 -> true
-                in 2..5 -> hasLocationHint(s) && (ping || labeledByBianhao(s, code))
+                in 2..5 -> labeled || (hasLocationHint(s) && (ping || labeledByBianhao(s, code)))
                 else -> false
             }
         }
@@ -301,14 +314,16 @@ object PickupParser {
         TAIL_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
         TRACKING_FULL_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
         TRACKING_SHORT_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
+        TRACKING_SHORT_PRE_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
         return set
     }
 
-    /** 显式标签优先，其次完整运单号，最后兜底裸短尾号（承运词+3~5位+位置/取件动词） */
+    /** 显式标签优先，其次完整运单号，最后兜底裸短尾号（承运词+3~5位+位置/取件动词；含数字前置反向结构） */
     private fun extractTail(s: String): String? =
         TAIL_REGEX.find(s)?.groupValues?.get(1)
             ?: TRACKING_FULL_REGEX.find(s)?.groupValues?.get(1)
             ?: TRACKING_SHORT_REGEX.find(s)?.groupValues?.get(1)
+            ?: TRACKING_SHORT_PRE_REGEX.find(s)?.groupValues?.get(1)
 
     // —————————— 驿站 / 位置 ——————————
 
