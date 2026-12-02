@@ -10,12 +10,17 @@ object PickupParser {
     /** 驿站强关键词：命中则认为位置信息足够完整 */
     private val STRONG_STATION = listOf(
         "驿站", "菜鸟驿站", "妈妈驿站", "代收点", "自提点", "快递柜", "熊猫柜",
-        "号柜", "超市", "便利店", "小卖部", "门卫室", "丰巢", "速递易", "云柜", "支局", "邮局", "兔喜"
+        "号柜", "超市", "便利店", "小卖部", "门卫室", "丰巢", "速递易", "云柜",
+        "支局", "邮局", "兔喜",
+        // 邮政/EMS 官方表述
+        "快递点", "服务点", "服务站", "社区点", "取件点", "邮政点", "邮政局"
     )
 
     private val STATION_HINTS = STRONG_STATION + listOf(
         "代收", "自提", "柜", "小区", "门", "店", "站", "中心",
-        "园", "苑", "城", "广场", "大厦", "便利", "仓", "楼", "货架", "支局", "邮局", "兔喜"
+        "园", "苑", "城", "广场", "大厦", "便利", "仓", "楼", "货架", "支局", "邮局", "兔喜",
+        // 弱驿站暗示（比强关键词更宽，用于 S01/ADDR 兜底校验）
+        "点", "铺", "站"
     )
 
     private val COURIERS = RuleSet.COURIERS
@@ -50,17 +55,28 @@ object PickupParser {
     private val TRACKING_FULL_REGEX = Regex(
         """(?:运单号|快递单号|运单|邮件|快递)\s*[：:]?\s*([A-Za-z0-9]{8,13})"""
     )
+    /**
+     * 承运标签词紧跟 3~5 位短数字，后跟位置/取件动词。
+     * 覆盖邮政官方「您的快递8501已暂存」这类裸尾号写法。
+     * 后面的位置动词（暂存/存放/到/取件…）用于跟取件码里的纯数字（如取件码1234）区分。
+     */
+    private val TRACKING_SHORT_REGEX = Regex(
+        """(?:快递|包裹|快件|邮件|速递)\s*(\d{3,5})\s*(?=(?:暂存|存放|放置|存放在|已到达|已到|到|至|在|取件|取|领|提|凭))"""
+    )
 
     // —— 驿站 / 位置 ——
     /**
-     * 位置动词：「到达/到/至」，以及「包裹在…」中紧跟在包裹类名词后的「在」；
+     * 位置动词：
+     *  「到达/到/至/暂存/存放/放置/存放在」，以及「包裹在…」中紧跟在包裹类名词后的「在」；
      * 限定前置词，避免把任意「在」当作位置动词。
+     *
+     * 覆盖邮政/EMS 官方最常用的「已暂存 XXX」表述，以及丰巢/驿站的「已到达 XXX」。
      */
     private val S01_REGEX = Regex(
-        """(?:到达|到|至|(?<=包裹|快件|物品|快递)在)\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
+        """(?:到达|到|至|暂存|存放|放置|(?<=包裹|快件|物品|快递)在)\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
     )
     private val S02_REGEX = Regex(
-        """([\u4e00-\u9fa5A-Za-z0-9（）()]{0,24}?(?:驿站|代收点|自提点|快递柜|熊猫柜|号柜|超市|便利店|小卖部|门卫室|支局|邮局|速递易|云柜|兔喜))"""
+        """([\u4e00-\u9fa5A-Za-z0-9（）()]{0,24}?(?:驿站|代收点|自提点|快递柜|熊猫柜|号柜|超市|便利店|小卖部|门卫室|支局|邮局|速递易|云柜|兔喜|快递点|服务点|服务站|社区点|取件点|邮政点|邮政局))"""
     )
     private val ADDR_REGEX = Regex("""(?:位于|柜址|地址|位置|门店)[：:\s]*([^，。,；;]{2,30})""")
     private val CABINET_REGEX = Regex("""([A-Za-z]?\d{1,4}\s*号柜)""")
@@ -284,11 +300,15 @@ object PickupParser {
         val set = LinkedHashSet<String>()
         TAIL_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
         TRACKING_FULL_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
+        TRACKING_SHORT_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
         return set
     }
 
+    /** 显式标签优先，其次完整运单号，最后兜底裸短尾号（承运词+3~5位+位置/取件动词） */
     private fun extractTail(s: String): String? =
-        TAIL_REGEX.find(s)?.groupValues?.get(1) ?: TRACKING_FULL_REGEX.find(s)?.groupValues?.get(1)
+        TAIL_REGEX.find(s)?.groupValues?.get(1)
+            ?: TRACKING_FULL_REGEX.find(s)?.groupValues?.get(1)
+            ?: TRACKING_SHORT_REGEX.find(s)?.groupValues?.get(1)
 
     // —————————— 驿站 / 位置 ——————————
 
@@ -337,19 +357,50 @@ object PickupParser {
         return result.takeIf { it.length in 2..40 }
     }
 
-    /** 把 S01 捕获截到最后一个强驿站关键词；无关键词则截到首个逗号 */
+    /**
+     * 把 S01 捕获截到强驿站关键词处，同时正确处理三种括号场景：
+     *  场景 1 — 括号包裹关键词（最常见的门店名完整描述）：
+     *           严店派出所对面(菜鸟驿站旭日东升店) → 完整保留到配对括号结束
+     *  场景 2 — 关键词后跟括号补充门店：
+     *           驿收发驿站(中联公寓店) → 保留到括号结束
+     *  场景 3 — 无括号：
+     *           XX路123号菜鸟驿站 → 截到关键词末尾
+     *
+     * 无关键词时按最近逗号截断。
+     */
     private fun anchorEnd(raw: String): String {
         val hit = STRONG_STATION.mapNotNull { kw ->
             val i = raw.lastIndexOf(kw); if (i >= 0) i + kw.length to kw else null
         }.maxByOrNull { it.first }
         if (hit == null) return raw.substringBefore('，').substringBefore(',')
         val end = hit.first
-        // 门店名常以括号补充在关键词后，如「驿收发驿站(中联公寓店)」，一并保留
+
+        // —— 场景 1：关键词被括号包裹 ——
+        // 例：严店派出所对面(菜鸟驿站旭日东升店) → 向前找最近的起始括号
+        val openIdx = listOf(
+            raw.lastIndexOf('(', end),
+            raw.lastIndexOf('（', end)
+        ).filter { it >= 0 && (end - it) <= 25 }  // 起始括号到关键词起点不超过 25 字符
+         .minOrNull()                               // 选最早（最靠前）的那个
+        if (openIdx != null) {
+            val openChar = raw[openIdx]
+            val closeChar = if (openChar == '(') ')' else '）'
+            val closeIdx = raw.indexOf(closeChar, end)
+            if (closeIdx in openIdx..(openIdx + 40)) {
+                // 完整保留括号配对内容；括号前的方位词（严店派出所对面）也一并保留，
+                // 因为它提供了定位信息，cleanStation 会做最终的括号均衡检查
+                return raw.substring(0, closeIdx + 1)
+            }
+        }
+
+        // —— 场景 2：关键词后跟括号补充门店（原逻辑）——
         if (end < raw.length && (raw[end] == '(' || raw[end] == '（')) {
             val close = if (raw[end] == '(') ')' else '）'
             val j = raw.indexOf(close, end)
             if (j in (end + 1)..(end + 16)) return raw.substring(0, j + 1)
         }
+
+        // —— 场景 3：无括号 ——
         return raw.substring(0, end)
     }
 
