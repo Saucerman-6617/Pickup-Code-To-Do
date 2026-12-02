@@ -93,7 +93,7 @@ object PickupParser {
     private val CABINET_AREA_REGEX = Regex("""(\d{1,2}\s*[区架]|[区架]\d{1,2})(?!\d)""")
 
     // —— 校验 ——
-    private val CODE_PATTERN = Regex("""^[A-Za-z0-9][A-Za-z0-9\-–]{1,19}$""")
+    private val CODE_PATTERN = Regex("""^[A-Za-z0-9][A-Za-z0-9\-\u2013\u2014]{1,19}$""")
     private val PHONE_REGEX = Regex("""^1[3-9]\d{9}$""")
     private val PHONE_DASH_REGEX = Regex("""^(?:400|800)-\d{3}-\d{4}$""")
     private val DATE_CODE_REGEX = Regex("""^\d{4}-\d{1,2}-\d{1,2}$""")
