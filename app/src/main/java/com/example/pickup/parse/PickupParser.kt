@@ -3,11 +3,35 @@ package com.example.pickup.parse
 import com.example.pickup.capture.NotificationText
 import java.time.ZoneId
 
+/**
+ * 取件码通知解析器。
+ *
+ * 解析入口：[parseAll] / [parse]，接收一条通知（标题 + 正文）+ 可选用户自定义规则，
+ * 输出零或多个 [ParseResult]。支持同一条短信中含多个不同取件码的场景。
+ *
+ * 核心流程：
+ *   1. 归一化文本（全角→半角、换行/多余空格折叠）
+ *   2. 过滤验证码/支付类 + 诈骗文本
+ *   3. 提取运单/尾号候选集（后续用于短码歧义消除）
+ *   4. 多正则并行抓候选 → [isValidCode] 过滤（手机号/日期串/裸运单号等）
+ *   5. 从正文（优先）/合并文本（兜底）分别提取 驿站、尾号、柜号、截止时间
+ *   6. 置信度打分（code 基础分 + 各字段加分 - 特殊降级）
+ *
+ * 分隔符统一覆盖三种横线：普通连字符 - (U+002D)、EN DASH – (U+2013)、EM DASH — (U+2014)。
+ * Kotlin raw string 正则内必须用**实际 Unicode 字符**，不要写 \uXXXX 转义 —— Kotlin/Java Regex
+ * 引擎在 raw string 里对 \uXXXX 的处理与 JS regex literal 不一致（会被当作普通字符而非转义）。
+ */
 object PickupParser {
 
+    /** 无法识别驿站时的占位值，用于置信度降级 */
     const val UNKNOWN_STATION = "未知驿站"
 
-    /** 驿站强关键词：命中则认为位置信息足够完整 */
+    // —————————— 关键字词列表 ——————————
+
+    /**
+     * 驿站强关键词：命中则认为位置信息足够完整。
+     * 用于 [anchorEnd] 截断 S01 捕获、[looksLikeStation] 过滤噪声、[richStation] 排序加分。
+     */
     private val STRONG_STATION = listOf(
         "驿站", "菜鸟驿站", "妈妈驿站", "代收点", "自提点", "快递柜", "熊猫柜",
         "号柜", "超市", "便利店", "小卖部", "门卫室", "丰巢", "速递易", "云柜",
@@ -16,6 +40,11 @@ object PickupParser {
         "快递点", "服务点", "服务站", "社区点", "取件点", "邮政点", "邮政局"
     )
 
+    /**
+     * 弱驿站暗示：比 [STRONG_STATION] 更宽的候选词集合。
+     * 用于 [looksLikeStation] 兜底校验、[stripLeadingVerb] 前置动词剥离后的残串判断。
+     * 最后三项「点/铺/站」是弱暗示，会误命中，只在前置剥离后的残串里才参考。
+     */
     private val STATION_HINTS = STRONG_STATION + listOf(
         "代收", "自提", "柜", "小区", "门", "店", "站", "中心",
         "园", "苑", "城", "广场", "大厦", "便利", "仓", "楼", "货架", "支局", "邮局", "兔喜",
@@ -23,102 +52,161 @@ object PickupParser {
         "点", "铺", "站"
     )
 
+    /** 快递公司列表，由 RuleSet 统一维护 */
     private val COURIERS = RuleSet.COURIERS
 
-    // —— 取件码候选提取 ——
-    /** 显式标签：取件码/取货码/提取码/提货码/自提码/取件号…，允许标签与码之间出现「分别为」及括号包裹。
-     *  分隔符同时兼容普通连字符 - (U+002D)、EN DASH – (U+2013)、EM DASH — (U+2014)。 */
+    // —————————— 正则：取件码候选提取 ——————————
+
+    /**
+     * 显式标签路径（最强信号）。
+     * 覆盖标签词：取件码 / 取货码 / 取件密码 / 取件码为 / 取货密码 / 取件编号
+     *             / 提取码 / 自提码 / 取件号 / 提货码
+     *
+     * 结构：`标签词 + 可选「分别为」 + 可选冒号 + 可选括号包裹 + 码值`
+     * 码值约束：`[A-Za-z0-9][A-Za-z0-9\-–—]{1,19}`，首字符必须字母或数字，后续允许三种横线
+     *           连字符。长度 2~20。
+     *
+     * 命中示例：`取件码 1-2-3456`、`提取码: 465358`、`提货码3469—5217`
+     */
     private val CODE_LABEL_REGEX = Regex(
-        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号|提取码|自提码|取件号|提货码)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?\s*([A-Za-z0-9][A-Za-z0-9\-\u2013\u2014]{1,19})"""
+        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号|提取码|自提码|取件号|提货码)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?\s*([A-Za-z0-9][A-Za-z0-9\-–—]{1,19})"""
     )
 
-    /** 凭 X 到/取/领/提 —— 同样兼容三种横线分隔符 */
+    /**
+     * 「凭…取」结构。
+     * 后置助词覆盖：到 / 至 / 来取 / 来领 / 来提（来字可选，兼容"来取"与裸"取"）。
+     *
+     * 命中示例：`请凭4-5-4-4131来取`、`凭7890到菜鸟驿站领`
+     */
     private val PING_REGEX = Regex(
-        """凭\s*([A-Za-z0-9][A-Za-z0-9\-\u2013\u2014]{1,19})\s*(?:到|至|取|领|提)"""
+        """凭\s*([A-Za-z0-9][A-Za-z0-9\-–—]{1,19})\s*(?:到|至|来?取|来?领|来?提)"""
     )
 
-    /** 括号 / ## 包裹的纯数字码（无标签时也抓，随后与运单互斥） */
+    /** 括号 / ## 包裹的纯数字码（无标签时也抓，随后与运单互斥）。命中示例：【1234】、##5678## */
     private val BRACKET_CODE_REGEX = Regex("""(?:[『【](\d{4,8})[』】]|##(\d{4,8})##)""")
 
-    /** 编号标签：弱信号短码（2~5 位），需位置线索才接受 */
+    /** 编号标签：弱信号短码（2~5 位），需位置线索才接受。命中示例：`快件编号：0831` */
     private val BIANHAO_REGEX = Regex("""(?:快件编号|包裹编号|编号)\s*[：:]?\s*(\d{2,5})""")
 
-    /** 裸段码：区-架-层-序号 / 区-架-序号，兼容三种横线；排除被前后数字/字母/连字符粘连的截断 */
+    /**
+     * 裸段码（无标签无"凭"字时兜底）。
+     * 结构：`[可选字母] + 3-4 段数字 + 三种横线分隔`，两段式或三段式。
+     * 前后负环视 `(?<![\w\-–—]) / (?![\w\-–—])` 排除被粘连截断的可能。
+     *
+     * 命中示例：`4-5-4-4131`、`A1-23-456`
+     */
     private val SEGMENT_REGEX = Regex(
-        """(?<![\w\-\u2013\u2014])([A-Za-z]?\d{1,3}[\-\u2013\u2014]\d{1,3}[\-\u2013\u2014]\d{1,3}[\-\u2013\u2014]\d{1,6}|[A-Za-z]?\d{1,3}[\-\u2013\u2014]\d{1,3}[\-\u2013\u2014]\d{1,6})(?![\w\-\u2013\u2014])"""
+        """(?<![\w\-–—])([A-Za-z]?\d{1,3}[\-–—]\d{1,3}[\-–—]\d{1,3}[\-–—]\d{1,6}|[A-Za-z]?\d{1,3}[\-–—]\d{1,3}[\-–—]\d{1,6})(?![\w\-–—])"""
     )
 
-    // —— 运单 / 尾号 ——
-    /** 允许标签与号码之间出现「为/是」，如「运单尾号为14734」 */
+    // —————————— 正则：运单 / 尾号 ——————————
+
+    /** 显式尾号标签（含"为/是"分隔符）。命中示例：`运单尾号为14734`、`尾号是0831` */
     private val TAIL_REGEX = Regex(
         """(?:运单尾号|尾号|尾数|单号后\s*\d+\s*位)\s*(?:为|是)?\s*[：:『』【】\[(（\s]*([A-Za-z0-9]{3,6})"""
     )
+
+    /** 完整运单号（8~13 位字母数字混合）。命中示例：`运单号 SF1234567890` */
     private val TRACKING_FULL_REGEX = Regex(
         """(?:运单号|快递单号|运单|邮件|快递)\s*[：:]?\s*([A-Za-z0-9]{8,13})"""
     )
+
     /**
-     * 承运标签词紧跟 3~5 位短数字，后跟位置/取件动词。
-     * 覆盖邮政官方「您的快递8501已暂存」这类裸尾号写法。
-     * 位置动词前带可选前缀「已」（已暂存/已存放/已到达），不带前缀的裸动词（暂存/到达）同样匹配。
-     * 后面的位置动词用于跟取件码里的纯数字（如取件码1234）区分。
+     * 正向裸尾号：承运词（快递/包裹/快件/邮件/速递）+ 3~5 位数字 + 位置/取件动词。
+     * 位置动词带可选前缀「已」（已暂存/已到达），用于跟取件码里的纯数字（如"取件码1234"）区分。
+     *
+     * 命中示例：`您的快递8501已暂存`、`包裹1234到达`
      */
     private val TRACKING_SHORT_REGEX = Regex(
         """(?:快递|包裹|快件|邮件|速递)\s*(\d{3,5})\s*(?=(?:已?(?:暂存|存放|放置|存放在|到达|到|至|在)|取件|取|领|提|凭))"""
     )
 
     /**
-     * 数字前置反向结构：「您的2097包裹已存放」这类。
+     * 数字前置反向结构：`您的2097包裹已存放` 这类。
      * 承运词在数字之后，后面跟位置动词确认上下文。
      */
     private val TRACKING_SHORT_PRE_REGEX = Regex(
         """您\s*的?\s*(\d{3,5})\s*(?:包裹|快件|快递|邮件|速递)\s*(?=(?:已?(?:暂存|存放|放置|存放在|到达|到|至|在)|取件|取|领|提|凭))"""
     )
 
-    // —— 驿站 / 位置 ——
+    // —————————— 正则：驿站 / 位置 ——————————
+
     /**
-     * 位置动词：
-     *  「到达/到/至/暂存/存放/放置/存放在」，以及「包裹在…」中紧跟在包裹类名词后的「在」；
-     * 限定前置词，避免把任意「在」当作位置动词。
+     * 位置动词路径（S01）：`到/至/暂存/存放/放置/到达/包裹在` + 非"凭"起始的 2~40 字符 + 取件动词边界。
      *
-     * 覆盖邮政/EMS 官方最常用的「已暂存 XXX」表述，以及丰巢/驿站的「已到达 XXX」。
+     * 「包裹在」用 lookbehind 限定前置词，避免把任意"在"当作位置动词。
+     * captured group 1 后续经 [anchorEnd] → [cleanStation] → [stripArrivalPrefix] → [looksLikeStation] 四条管线清洗。
      */
     private val S01_REGEX = Regex(
         """(?:到达|到|至|暂存|存放|放置|(?<=包裹|快件|物品|快递)在)\s*((?!凭)[^。；;\n]{2,40}?)\s*(?:取件|取|领|提|凭|$)"""
     )
+
+    /** 驿站强关键词所在的片段（S02）。不含位置动词线索，只靠关键词兜底 */
     private val S02_REGEX = Regex(
         """([\u4e00-\u9fa5A-Za-z0-9（）()]{0,24}?(?:驿站|代收点|自提点|快递柜|熊猫柜|号柜|超市|便利店|小卖部|门卫室|支局|邮局|速递易|云柜|兔喜|快递点|服务点|服务站|社区点|取件点|邮政点|邮政局))"""
     )
+
+    /** 显式地址标签。命中示例：`地址：中关村南大街1号`、`柜址 丰巢大厦` */
     private val ADDR_REGEX = Regex("""(?:位于|柜址|地址|位置|门店)[：:\s]*([^，。,；;]{2,30})""")
+
+    /** 柜号/货架号。命中示例：`A123号柜`、`2号柜` */
     private val CABINET_REGEX = Regex("""([A-Za-z]?\d{1,4}\s*号柜)""")
+
+    /** 柜区/货架号。命中示例：`2号架`、`A区`、`架1` */
     private val CABINET_AREA_REGEX = Regex("""(\d{1,2}\s*[区架]|[区架]\d{1,2})(?!\d)""")
 
-    // —— 校验 ——
-    private val CODE_PATTERN = Regex("""^[A-Za-z0-9][A-Za-z0-9\-\u2013\u2014]{1,19}$""")
-    private val PHONE_REGEX = Regex("""^1[3-9]\d{9}$""")
-    private val PHONE_DASH_REGEX = Regex("""^(?:400|800)-\d{3}-\d{4}$""")
-    private val DATE_CODE_REGEX = Regex("""^\d{4}-\d{1,2}-\d{1,2}$""")
+    // —————————— 正则：校验守门员 ——————————
+
+    /**
+     * 取件码格式最终守门员。
+     * 所有候选必须通过：首字符字母或数字，后续允许三种横线分隔符，总长度 2~20。
+     */
+    private val CODE_PATTERN = Regex("""^[A-Za-z0-9][A-Za-z0-9\-–—]{1,19}$""")
+
+    private val PHONE_REGEX = Regex("""^1[3-9]\d{9}$""")               // 大陆手机号 — 不是取件码
+    private val PHONE_DASH_REGEX = Regex("""^(?:400|800)-\d{3}-\d{4}$""") // 400/800 客服电话 — 不是取件码
+    private val DATE_CODE_REGEX = Regex("""^\d{4}-\d{1,2}-\d{1,2}$""")     // 日期串 — 不是取件码
+
+    /** 取件码位置线索（超市/驿站/代收/丰巢/店/柜…），用于短码（2~5 位）歧义消除 */
     private val LOCATION_HINT =
         Regex("超市|驿站|代收|菜鸟|丰巢|速递易|云柜|便利店|小卖部|门卫|店|柜|自提|熊猫|代收点")
+
+    /** 强催取/超时提醒 — 取件码可信度降级为中置信（0.74 封顶） */
     private val REMINDER_STRONG = Regex("昨日|已超时|即将超过|已产生滞留|到期")
+    /** 弱提醒标记（只记录 isReminder，不降级置信度） */
     private val REMINDER_LIGHT = Regex("重发提醒|若已取请忽略")
 
+    // —————————— 内部数据结构 ——————————
+
+    /** 候选取件码及其来源信息，用于最终打分排序 */
     private data class Candidate(
         val code: String,
-        val start: Int,
-        val labeled: Boolean,
-        val base: Float,
-        val ruleId: String?,
-        val ping: Boolean = false
+        val start: Int,        // 文本中的起始位置，用于排序
+        val labeled: Boolean,  // 是否由显式标签（取件码/提货码/…）命中
+        val base: Float,       // 该来源路径的基础置信度（0.62 ~ 0.90）
+        val ruleId: String?,   // 命中的规则 ID（内置规则 R02/R03/R04/R05/B01 或自定义 rule.id）
+        val ping: Boolean = false  // 是否由 PING_REGEX（凭…取）命中
     )
 
     // —————————— 公共 API ——————————
 
+    /** 同 [parseAll]，返回第一个命中或 null */
     fun parse(
         t: NotificationText,
         userRules: List<UserRule> = emptyList(),
         zone: ZoneId = ZoneId.systemDefault()
     ): ParseResult? = parseAll(t, userRules, zone).firstOrNull()
 
+    /**
+     * 主解析入口。从一条通知提取所有取件码待办候选。
+     *
+     * 流程：
+     *   1. 归一化 → 过滤验证码/支付/诈骗
+     *   2. 提取运单/尾号候选集
+     *   3. 多正则抓取件码候选 → isValidCode 过滤
+     *   4. 从正文（优先）/合并文本（兜底）提取驿站、尾号、柜号、截止时间
+     *   5. 每个候选独立打分 → 返回
+     */
     fun parseAll(
         t: NotificationText,
         userRules: List<UserRule> = emptyList(),
@@ -187,7 +275,11 @@ object PickupParser {
         }
     }
 
-    /** 诈骗 / 仿冒识别：命中则不建待办。公开以便上层告警与单测断言。 */
+    /**
+     * 诈骗 / 仿冒识别：命中则整条短信不建待办。
+     * 公开以便上层告警与单测断言。
+     * 当前覆盖两种场景：仿冒丰巢签名、诱导回拨（缴费+取消+致电+掩码号）。
+     */
     fun fraudReason(raw: String): String? {
         val s = normalize(raw)
         // 仿冒签名：「丰巣」（巣 U+5DFC 非 巢 U+5DE2）
@@ -202,6 +294,10 @@ object PickupParser {
 
     // —————————— 归一化 ——————————
 
+    /**
+     * 文本归一化：HTML 换行 → 空格；全角 ASCII (U+FF01~FF5E) → 半角；
+     * 全角空格 U+3000 → 半角；连续换行 → 单空格；连续空格折叠 + trim。
+     */
     private fun normalize(raw: String): String {
         var s = raw.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
         s = s.map { c ->
@@ -234,6 +330,12 @@ object PickupParser {
         return null
     }
 
+    /**
+     * 多正则并行抓取件码候选，经 [isValidCode] 过滤后按文本起始位置排序返回。
+     * 优先级：用户自定义规则（base=0.90）→ CODE_LABEL（0.85）→ PING（0.85）
+     *        → BRACKET（0.80）→ SEGMENT（0.80）→ BIANHAO（0.62）。
+     * 内置 LinkedHashMap 去重：相同 code 只保留先到达的（优先级更高）来源。
+     */
     private fun extractCandidates(
         s: String,
         userRules: List<UserRule>,
@@ -241,6 +343,7 @@ object PickupParser {
     ): List<Candidate> {
         val out = LinkedHashMap<String, Candidate>()
 
+        // add 是内联闭包，复用 trackingVals 上下文做 isValidCode 判断
         fun add(c: Candidate) {
             if (!isValidCode(c.code, c.labeled, c.ping, trackingVals, s)) return
             if (c.code in out) return
@@ -274,6 +377,26 @@ object PickupParser {
         return out.values.sortedBy { it.start }
     }
 
+    /**
+     * 取件码有效性最终守门员（在 [extractCandidates.add] 中调用）。
+     *
+     * 前置拦截（任何命中立即返回 false）：
+     *   - 长度 < 2
+     *   - 无任何数字（纯字母码）
+     *   - 大陆手机号格式（1[3-9]\d{9}）
+     *   - 400/800 客服电话
+     *   - yyyy-M-d 日期串
+     *   - CODE_PATTERN 总格式不通过
+     *   - 裸命中运单号 trackingVals（无显式标签则排除，避免尾号冒充取件码）
+     *
+     * 全数字码特殊处理（短码歧义消除）：
+     *   - 6~20 位：直接接受
+     *   - 2~5 位：显式标签命中（labeled=true）无条件接受；
+     *             否则需「位置线索 + (凭…取 或 显式编号标签)」才接受；
+     *             菜鸟驿站常在正文裸写"请凭1234取"，此时 ping=true 且 location hint 存在，也能通过。
+     *
+     * 非全数字码（含字母或横线）：前置拦截通过则直接接受。
+     */
     private fun isValidCode(
         code: String,
         labeled: Boolean,
@@ -293,22 +416,27 @@ object PickupParser {
             //  - 显式标签命中（labeled=true，如"取件码57962"）：**无条件接受**
             //  - 凭…取（PING_REGEX）或 显式编号标签 + 位置线索：接受
             //  - 裸数字（无标签）且有位置线索：也接受（菜鸟驿站常在正文只裸写"请凭1234取"）
+            val hint = hasLocationHint(s)
+            val bi = labeledByBianhao(s, code)
             return when (code.length) {
                 in 6..20 -> true
-                in 2..5 -> labeled || (hasLocationHint(s) && (ping || labeledByBianhao(s, code)))
+                in 2..5 -> labeled || (hint && (ping || bi))
                 else -> false
             }
         }
         return true
     }
 
+    /** 检查文本是否含位置线索词（用于短码歧义消除） */
     private fun hasLocationHint(s: String): Boolean = LOCATION_HINT.containsMatchIn(s)
 
+    /** 检查文本是否存在「编号:code」显式标签 — 替代 regex.escape 硬编码到 BIANHAO_REGEX 的方案 */
     private fun labeledByBianhao(s: String, code: String): Boolean =
         Regex("""(?:快件编号|包裹编号|编号)\s*[：:]?\s*${Regex.escape(code)}""").containsMatchIn(s)
 
     // —————————— 运单 / 尾号 ——————————
 
+    /** 从所有尾号/运单正则中提取候选值集合，用于 [isValidCode] 的"裸运单号 → 短码"歧义消除 */
     private fun extractTracking(s: String): Set<String> {
         val set = LinkedHashSet<String>()
         TAIL_REGEX.findAll(s).forEach { set.add(it.groupValues[1]) }
@@ -318,7 +446,10 @@ object PickupParser {
         return set
     }
 
-    /** 显式标签优先，其次完整运单号，最后兜底裸短尾号（承运词+3~5位+位置/取件动词；含数字前置反向结构） */
+    /**
+     * 尾号提取（用于 UI 展示 + 置信度加分）。
+     * 优先级：显式尾号标签 → 完整运单号 → 正向裸尾号 → 数字前置反向结构。
+     */
     private fun extractTail(s: String): String? =
         TAIL_REGEX.find(s)?.groupValues?.get(1)
             ?: TRACKING_FULL_REGEX.find(s)?.groupValues?.get(1)
@@ -327,6 +458,24 @@ object PickupParser {
 
     // —————————— 驿站 / 位置 ——————————
 
+    /**
+     * 驿站名称提取主函数。四条来源独立清洗后按优先级融合：
+     *
+     * 来源：
+     *   - s01：位置动词 + 取件动词之间的片段 → anchorEnd → cleanStation → stripArrivalPrefix → looksLikeStation
+     *          多条 S01 命中时按「含强驿站关键词优先，其次长度长优先」选最优
+     *   - s02：强驿站关键词所在片段 → stripLeadingVerb → cleanStation → looksLikeStation → 取最后一条
+     *   - addr：显式地址标签清洗后，长度 2~30 之间才接受
+     *   - brand：丰巢/速递易/云柜/菜鸟/妈妈 品牌柜兜底
+     *
+     * 融合优先级：s01 > addr > s02 > brand。
+     * 融合后再做两种互补拼接：
+     *   1. s01（方位）与 s02（点名）互补：强关键词在 s02 里但 s01 不含时拼上
+     *      （richStation 决定拼接顺序：点名在前、地址在后更符合阅读习惯）
+     *   2. 主名较短（≤ 8 字，多为品牌柜）时补上完整地址
+     *      （例：`丰巢柜 + 中关村南大街1号` → `丰巢柜中关村南大街1号`）
+     *   3. 裸柜号补品牌前缀（例：`A123号柜` + 品牌"丰巢" → `丰巢A123号柜`）
+     */
     private fun findStation(s: String): String? {
         // S01：到/至…取/领/提/凭 —— 取全部命中，选最优（「到达」按整体动词处理，避免噪声「达」）
         val s01 = S01_REGEX.findAll(s)
@@ -374,14 +523,19 @@ object PickupParser {
 
     /**
      * 把 S01 捕获截到强驿站关键词处，同时正确处理三种括号场景：
-     *  场景 1 — 括号包裹关键词（最常见的门店名完整描述）：
-     *           严店派出所对面(菜鸟驿站旭日东升店) → 完整保留到配对括号结束
-     *  场景 2 — 关键词后跟括号补充门店：
-     *           驿收发驿站(中联公寓店) → 保留到括号结束
-     *  场景 3 — 无括号：
-     *           XX路123号菜鸟驿站 → 截到关键词末尾
      *
-     * 无关键词时按最近逗号截断。
+     * 场景 1 — 括号包裹关键词（最常见的门店名完整描述）：
+     *          `严店派出所对面(菜鸟驿站旭日东升店)` → 完整保留到配对括号结束
+     *          判定方式：关键词位置向前找最近起始括号，约束「起始括号到关键词起点 ≤ 25 字符」
+     *
+     * 场景 2 — 关键词后跟括号补充门店：
+     *          `驿收发驿站(中联公寓店)` → 保留到括号结束
+     *          判定方式：关键词末尾字符就是 ( 或 （
+     *
+     * 场景 3 — 无括号：
+     *          `XX路123号菜鸟驿站` → 截到关键词末尾
+     *
+     * 无强驿站关键词时按最近逗号截断。
      */
     private fun anchorEnd(raw: String): String {
         val hit = STRONG_STATION.mapNotNull { kw ->
@@ -420,8 +574,8 @@ object PickupParser {
     }
 
     /**
-     * 「已到站:圆通取件码…」中的「站」属于「到站」动词短语，不是驿站名。
-     * 去掉「站」及紧随的分隔符后再判断，避免把「圆通」等快递公司当成驿站。
+     * 清理 S02 正则可能把「站:圆通取件码…」里的「站」当作驿站名的问题。
+     * 去掉前缀"站"及其紧随的分隔符后再判断，避免把"圆通"等快递公司当成驿站。
      */
     private fun stripArrivalPrefix(value: String): String {
         if (value.length < 2 || value[0] != '站') return value
@@ -433,8 +587,13 @@ object PickupParser {
         }
     }
 
+    /** 文本是否含强驿站关键词（用于 s01 候选排序、方位/点名互补时判断拼接顺序） */
     private fun richStation(v: String): Boolean = STRONG_STATION.any { v.contains(it) }
 
+    /**
+     * 品牌柜兜底：当 s01/s02/addr 全落空时，从合并文本里找品牌柜名作为驿站。
+     * 优先精确匹配（含"驿站"两字），其次品牌关键字（"菜鸟"→"菜鸟驿站"兜底）。
+     */
     private fun brandStation(s: String): String? = when {
         s.contains("丰巢") -> "丰巢柜"
         s.contains("速递易") -> "速递易柜"
@@ -451,12 +610,20 @@ object PickupParser {
     )
     /** 柜机品牌不是实际承运商，快递识别时排除（避免丰巢抢走顺丰：PT-05） */
     private val CABINET_BRANDS = setOf("丰巢", "速递易", "云柜")
-    private val PARCEL_COURIERS = COURIERS.filter { it !in CABINET_BRANDS }
     /** 已知快递公司 + 承运后缀（邮政尾数 / 中通快递包裹 / 圆通快递） */
+    private val PARCEL_COURIERS = COURIERS.filter { it !in CABINET_BRANDS }
     private val COURIER_KEYWORD_REGEX = Regex(
         """(${PARCEL_COURIERS.joinToString("|")})\s*(?:快递|包裹|快件|邮件|速递|尾数|尾号)"""
     )
 
+    /**
+     * 快递公司识别。三条路径优先级：
+     *   1. TAKE_COURIER_REGEX（取X快递）— 最强实际承运信号，需 validCarrierName 校验
+     *      命中"邮政"→"邮政"（已在 COURIERS）；命中"D速"→"D速快递"（补后缀，不在 COURIERS）
+     *   2. COURIER_KEYWORD_REGEX（快递公司+快递/包裹/尾数）— 次强
+     *   3. 窗口内最近匹配：取件码起始位置前 8 字符范围内，取离码最近（lastIndexOf 最大）的快递公司；
+     *      多条时优先 PARCEL_COURIERS；都没有则全局扫描一次
+     */
     private fun extractCourier(s: String, start: Int): String? {
         TAKE_COURIER_REGEX.findAll(s).firstOrNull { validCarrierName(it.groupValues[1]) }?.let {
             val name = it.groupValues[1]
@@ -470,10 +637,15 @@ object PickupParser {
         return near ?: PARCEL_COURIERS.firstOrNull { s.contains(it) }
     }
 
+    /** TAKE_COURIER_REGEX 提取的承运名有效性检查：长度 2~8、无数字、非噪声词 */
     private val COURIER_NOISE = setOf("尾号", "取件", "取货", "取件码", "快递", "包裹", "快件", "邮件", "运单")
     private fun validCarrierName(name: String): Boolean =
         name.length in 2..8 && name.none { it.isDigit() } && name !in COURIER_NOISE
 
+    /**
+     * 剥离 S02 正则命中里的前置动词（已到/到/至/往/位于/在）。
+     * 只有剥离后残串仍含驿站关键词（STATION_HINTS）才生效，否则保留原文。
+     */
     private fun stripLeadingVerb(raw: String): String {
         val m = Regex("""^[\u4e00-\u9fa5A-Za-z0-9]{0,10}?(?:已到|到|至|往|去|入|放在|放至|位于|在)""").find(raw)
             ?: return raw
@@ -481,14 +653,18 @@ object PickupParser {
         return if (after.isNotEmpty() && STATION_HINTS.any { after.contains(it) }) after else raw
     }
 
+    /**
+     * 驿站名称最终清洗：trim 掉边缘标点 + 清理不成对的括号后缀。
+     * 成对括号保留门店名后缀（如"驿收发驿站(中联公寓店)"），不成对的（如半截截断"(菜鸟驿站"）则剥掉。
+     */
     private fun cleanStation(raw: String): String {
         val v = raw.trim().trim('，', '。', ',', '.', '；', ';', '：', ':', ' ', '】', '』')
-        // 保留成对括号的门店名后缀，如「驿收发驿站(中联公寓店)」
         val balanced = (v.endsWith(')') && v.count { it == '(' } == v.count { it == ')' }) ||
             (v.endsWith('）') && v.count { it == '（' } == v.count { it == '）' })
         return if (balanced) v else v.trimEnd('）', ')')
     }
 
+    /** 驿站名称形状检查：长度 2~40、不以"凭"开头、不全是数字/横线、必须含至少一个驿站暗示词 */
     private fun looksLikeStation(value: String): Boolean {
         if (value.length !in 2..40) return false
         if (value.startsWith("凭")) return false
@@ -496,6 +672,7 @@ object PickupParser {
         return STATION_HINTS.any { value.contains(it) }
     }
 
+    /** 取件码最终 trim：清理两端可能残留的标点和括号 */
     private fun normalizeCode(raw: String): String =
         raw.trim().trim('.', ',', '，', '。', '：', ':', '；', ';', '】', '』', '）', ')')
 }
