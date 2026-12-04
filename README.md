@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.7（versionCode 8）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.8（versionCode 9）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.7）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.8）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
 
 ---
 
@@ -155,7 +155,7 @@ app/src/main/java/com/example/pickup/
 ├── parse/                     # 解析器
 │   ├── PickupParser.kt        # 主解析流程、多码提取、驿站清洗与置信度计算
 │   ├── DeadlineParser.kt      # 截止时间 / 逾期折算
-│   ├── RuleSet.kt             # 内置规则集（Y01、R01–R07、S01–S03、C01–C02）
+│   ├── RuleSet.kt             # 内置规则集（Y01、R01–R08、S01–S03、C01–C02）
 │   ├── ParseResult.kt
 │   ├── UserRule.kt            # 自定义规则模型与校验
 │   └── UserRuleStore.kt
