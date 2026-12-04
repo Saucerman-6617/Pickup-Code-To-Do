@@ -34,7 +34,11 @@ data class PickupItem(
     val rawHash: String,
     /** 取件截止时间毫秒（自动识别或手动录入）；null 表示未设截止 */
     val deadline: Long? = null,
-    val note: String? = null
+    val note: String? = null,
+    /** 标记为"已取"的时间戳（用于归档计时）；null 表示未取 */
+    val takenAt: Long? = null,
+    /** 标记为"已归档"的时间戳（用于清理计时）；null 表示未归档 */
+    val archivedAt: Long? = null
 ) {
     val isPending: Boolean get() = status == STATUS_PENDING
     val isUncertain: Boolean get() = status == STATUS_UNCERTAIN

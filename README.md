@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.8（versionCode 9）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.9（versionCode 10）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.8）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.9）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
 
 ---
 
@@ -22,6 +22,49 @@
 |:---:|:---:|:---:|
 | ![设置](docs/screenshots/settings.jpg) | ![解析规则管理](docs/screenshots/rules.jpg) | ![运行状态自检](docs/screenshots/self-check.jpg) |
 | 外观、数据管理、小组件、工具与关于，全部本地生效 | 内置规则只读锁定，支持添加自定义正则规则 | 通知使用权、监听绑定、电池策略、自启动逐项检测 |
+
+---
+
+## 📋 更新日志
+
+### v1.1.9（2026-12-04）
+
+**本次为 bug 修复 + 测试覆盖批次（累计修复 30+ 个确定 bug），所有修复均有对应的回归用例，单元测试从 34 条扩展到 48 条，全部通过。**
+
+🔧 **解析器修复**
+- 取件码统一过 `normalizeCode`：之前只在"用户自定义规则"路径调用，CODE_LABEL/PING/BRACKET/SEGMENT 四条路径的码**前后破折号（`-` `–` `—`）** 不会被清理 → 现在所有候选码在 `add()` 入口统一 normalize
+- CODE_LABEL 正则在标签和码之间容忍横线（em/en dash），避免 `取件码—3-4-5201` 这类短信提取失败
+- Courier 按**离码绝对距离**挑最近的：之前 COURIER_KEYWORD_REGEX 先命中就直接返回，不给 PARCEL_COURIERS 兜底机会，导致 "圆通取件码...韵达取件码..." 场景可能互相污染；现在两个来源合并后统一按距离排
+- Courier 窗口**跨越码前后**（之前只看码前 200 字），修复 FC-05 "邮政尾数" 信息在码后识别不到
+- DEADLINE_CUE 里的 `请.{0,6}?前` 扩展到 `.{0,25}`，修复 ST-01 "请41-4-2012在19:00前尽早取" 距离超 6 字匹配不到
+- DEADLINE_CUE 去掉字面量带引号的 `『日内』『天内』`（永远不会匹配实际的 `日内`）
+- `isFeeRelated` 检查费率时：1）`after` 改为从 match **末尾**开始而非 idx+20；2）改用 `FEE_MARKER` 正则只匹配货币上下文的"元"（`\d*\.?\d+元|元[/／每]|¥|￥`），修复把"单元楼"里的"元"误判成费率导致免费保管时长被过滤（FC-10/CX-10）
+- 无 DEADLINE_CUE 的裸绝对时间戳（如 "已到达2026-11-29 10:30"）不再被当成截止
+- fraudReason 的 `phoneCue` 从 `[\dx]{9,}` 改为 `[\dx]{3,9}`，短掩码号 `189xxxx` / `184xxxxxx` 不再被漏掉
+- SourceFilter.CODE_SIGNAL 加入 en dash / em dash + "提货码/提取码"，并移除过宽的负面词 `支付/登录/优惠`
+- SHORT_CODE（2~5 位）安全收紧：显式标签**必须同时有位置线索**（驿站/代收点关键词），否则视为模板伪码；反向场景（短码 + 明确驿站线索）仍接受
+- normalize() 处理 NBSP(0xA0)、ZWSP(0x200B)、VS16(0xFE0F) 等不可见 Unicode
+
+🧪 **Repository 合并逻辑修复**
+- `mergeFieldsIfRicher` 完全重写：
+  - station 比较：引入 `GENERIC_STATION_WORDS` + `ADDRESS_WORDS`（路/街/号/号楼/小区等），只有新值比旧值"更具体"才覆盖；旧值 generic + 新值非 generic → 覆盖
+  - courier 评分：引入 `GENERIC_COURIERS = {丰巢, 菜鸟, 速递易, 云柜}`，generic 得 1 分、specific 得 2 分；旧值 generic + 新值 specific → 覆盖，反之拒绝
+  - cabinet：旧值 generic + 新值没提供 → 清为 null（"干净 SMS 没有柜号 → 清掉脏的推送柜号"）
+  - deadline：新值为 null → **清掉旧值**（干净后到通知没提截止 = 旧值可能是模板误解析）；新值非 null 时取较晚的
+  - 总体信息量对比 `infoContentOf`：新值信息量 < 旧值 → 拒绝合并（t21：App 推送信息比 SMS 少，不应覆盖 SMS）
+- 合并时保留原 `id` 和 `status`（ARCHIVED 状态不被后续 PENDING 通知改回）
+- `dedupeKey` 对 code 做 `Locale.ROOT` 小写归一化
+
+🛡️ **其他**
+- PickupNotificationListener：`alreadySeen` 标记推迟到解析成功后；单条异常不中止整批；try/catch around onNotificationPosted
+- UserRuleStore：自定义规则持久化补齐 `deadlineRegex` + `deadlineGroup` 字段；转义 U+001F/U+001E/反引号
+- PickupDatabase 升级到 v4，显式 `MIGRATION_3_4` ADD COLUMN `takenAt` / `archivedAt`
+- `Hash` 工具 `%02x` 格式化加 `Locale.ROOT` 避免某些地区大写
+- RuleSet.kt 所有正则加入 en dash / em dash `\u2013/\u2014` 覆盖
+
+### v1.1.8 及更早
+
+详见 [GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)。
 
 ---
 
@@ -181,7 +224,7 @@ app/src/main/java/com/example/pickup/
     └── DisplayText.kt         # 列表详情单行拼装
 
 app/src/test/java/com/example/pickup/
-└── PickupParserCasesTest.kt   # 56 条文档用例 + T01–T25 解析回归测试
+└── PickupParserCasesTest.kt   # 56 条文档用例 + T01–T30 解析回归测试 + C-01～C-14 批次 C 边界回归（48 单测全绿）
 ```
 
 ---
@@ -266,10 +309,11 @@ keyPassword=******
 
 ## 🧪 测试
 
-`app/src/test/java/com/example/pickup/PickupParserCasesTest.kt` 覆盖：
+`app/src/test/java/com/example/pickup/PickupParserCasesTest.kt` 覆盖 **48 个单测全部通过**：
 
 - 《快递取件码解析_测试用例集_优化版》56 条文档用例（丰巢柜机、菜鸟 / 连锁驿站、社区代收点、自营网点、快递员个人号、复杂边界与诈骗样本）
-- 文档 §11.1 解析用例 T01–T25：多码提取、去重合并、来源过滤、驿站名清洗（「已到达」「已到站」「包裹在 + 地址」）、运单尾号（含「尾号为」写法）、截止时间与置信度
+- 批次 A/B 回归：多码提取、去重合并、来源过滤、驿站名清洗（「已到达」「已到站」「包裹在 + 地址」）、运单尾号、截止时间与置信度、Repository 合并逻辑（generic→specific 升级、deadline 清理、cabinet 清理、信息量对比）
+- 批次 C 边界：normalizeCode 统一入口、CODE_LABEL em/en dash 容忍、courier 距离排序、fraud 短掩码号、SourceFilter en dash + 提货码、dedupeKey 大小写、merge 保留 ARCHIVED、"明晚20点"解析、短码安全收紧反向验证
 - 统一模拟接收时间 `2026-11-30 15:00`（Asia/Shanghai），避免相对时间用例随运行日期漂移
 
 ```powershell

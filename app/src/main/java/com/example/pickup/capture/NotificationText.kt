@@ -30,12 +30,10 @@ fun NotificationText.Companion.from(sbn: StatusBarNotification): NotificationTex
     val n = sbn.notification ?: return null
     val e = n.extras ?: return null
     val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
-    val text = e.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
-    val big = e.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
-    val lines = e.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
-        ?.joinToString("\n") { it?.toString().orEmpty() }.orEmpty()
-    val ticker = n.tickerText?.toString().orEmpty()
-    val body = listOf(big, lines, text, ticker).filter { it.isNotBlank() }.joinToString("\n")
+
+    // 依次尝试各来源：MessagingStyle (sms) > BigText > Lines > Text > Ticker
+    // 不去重：直接取优先级最高的一个，避免 big=text 时 body 被拼两遍
+    val body = pickBestBody(n, e)
     if (title.isBlank() && body.isBlank()) return null
     return NotificationText(
         pkg = sbn.packageName.orEmpty(),
@@ -45,6 +43,28 @@ fun NotificationText.Companion.from(sbn: StatusBarNotification): NotificationTex
         body = body,
         merged = "$title\n$body"
     )
+}
+
+/** 按可读性优先级挑一条正文来源 */
+private fun pickBestBody(n: Notification, extras: android.os.Bundle): String {
+    // 1. MessagingStyle（短信 App 常用）：拼所有消息体
+    val messages = extras.getCharSequenceArray(Notification.EXTRA_MESSAGES)
+    if (messages != null && messages.isNotEmpty()) {
+        return messages.joinToString("\n") { it?.toString().orEmpty() }
+            .takeIf { it.isNotBlank() } ?: ""
+    }
+    // 2. BigText（折叠通知的完整正文）
+    val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
+    if (big.isNotBlank()) return big
+    // 3. TextLines（InboxStyle）
+    val lines = extras.getCharSequenceArray(Notification.EXTRA_TEXT_LINES)
+        ?.joinToString("\n") { it?.toString().orEmpty() }.orEmpty()
+    if (lines.isNotBlank()) return lines
+    // 4. Text（普通通知）
+    val text = extras.getCharSequence(Notification.EXTRA_TEXT)?.toString().orEmpty()
+    if (text.isNotBlank()) return text
+    // 5. ticker 兜底
+    return n.tickerText?.toString().orEmpty()
 }
 
 fun NotificationText.isRedacted(): Boolean =

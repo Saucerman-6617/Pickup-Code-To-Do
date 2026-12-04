@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 3, exportSchema = false)
+@Database(entities = [PickupItem::class], version = 4, exportSchema = false)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -67,6 +67,18 @@ abstract class PickupDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v3 → v4：新增 takenAt / archivedAt 两列。
+         * 用于"标记已取 N 天后归档、归档 N 天后清理"的准确计时（修正原按 receivedAt 的 B-12）。
+         * 老记录两列均为 NULL，不受影响；新入库/更新的记录才会有值。
+         */
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN takenAt INTEGER")
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN archivedAt INTEGER")
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -74,7 +86,7 @@ abstract class PickupDatabase : RoomDatabase() {
                     PickupDatabase::class.java,
                     "pickup.db"
                 )
-                    .addMigrations(MIGRATION_2_3)
+                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
                     // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
                     .build().also { instance = it }

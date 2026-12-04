@@ -672,4 +672,209 @@ class PickupParserCasesTest {
         assertNull("推送噪声 deadline 应被清除", merged.deadline)
         assertNull(merged.cabinet)
     }
+
+    // ———————————————— 批次 C：修复点边界回归 ————————————————
+
+    /** C-01 Unicode normalize：短信中混入 NBSP(0xA0)/ZWSP(0x200B)/VS16(0xFE0F) 应不影响取件码提取 */
+    @Test
+    fun t31_normalizeHandlesInvisibleWhitespace() {
+        // U+00A0 NBSP、U+200B ZWSP、U+FE0F VS16 混入正文
+        val body = "【丰巢】\u00A0您的包裹已入柜\u200B取件码\uFE0F57276710\uFE0F至星雨华府6号楼取件"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("57276710", r.code)
+    }
+
+    /** C-02 normalizeCode 清理前后破折号：em dash/en dash 应被剥离 */
+    @Test
+    fun t32_normalizeCodeStripsLeadingTrailingDashes() {
+        // 取件码标签后直接跟 em dash，码尾跟 en dash —— 都应被 normalizeCode 清掉
+        val body = "【菜鸟驿站】取件码\u20143-4-5201\u2013请凭此码取件"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("3-4-5201", r.code)
+    }
+
+    /** C-03 Courier 按离码绝对距离取最近，而非"第一次出现的"。
+     *  场景：码前面先出现"圆通"（远）、后出现"韵达"（近）。应取韵达。 */
+    @Test
+    fun t33_courierClosestToCodeWins() {
+        val body = "【驿站】圆通快递包裹已到XX路驿站,韵达取件码7-5-954请及时取件"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("韵达", r.courier)
+    }
+
+    /** C-04 Fraud 短掩码号 4 位也应命中。
+     *  phoneCue 改为 [\dx]{3,9} 后，189xxxx / 184xxxxxx 这类短掩码号不再被漏掉 */
+    @Test
+    fun t34_fraudFourDigitMaskedPhoneDetected() {
+        val body = "【菜鸟驿站】您的账户已签订缴费协议立即生效，取消请致电:189xxxx 或184xxxx"
+        assertTrue(PickupParser.fraudReason(body) != null)
+        val results = PickupParser.parseAll(NotificationText(body))
+        assertTrue(results.isEmpty())
+    }
+
+    /** C-05 SourceFilter 对 en dash / em dash 取件码信号、"提货码/提取码"新关键词应放行 */
+    @Test
+    fun t35_sourceFilterRecognizesEnDashAndTiHuoMa() {
+        assertTrue(SourceFilter.isPickupCandidate(NotificationText("【快递柜】提货码\u20133-4-5201 请取件")))
+        assertTrue(SourceFilter.isPickupCandidate(NotificationText("【菜鸟】您的提取码 57276710 已到驿站")))
+        // 已有 dash / 取件码 的正常组合也不受影响
+        assertTrue(SourceFilter.isPickupCandidate(NotificationText("【丰巢】请凭取件码 57276710 取件")))
+    }
+
+    /** C-06 dedupeKey 应大小写归一化：同码 "ABC-123" vs "abc-123" 生成同一 key */
+    @Test
+    fun t36_dedupeKeyCaseNormalized() {
+        val at = baseTime
+        val a = PickupRepository.dedupeKey("A1-2-3011", "望京SOHO菜鸟驿站", "0831", at)
+        val b = PickupRepository.dedupeKey("a1-2-3011", "望京SOHO菜鸟驿站", "0831", at)
+        assertEquals(a, b)
+    }
+
+    /** C-07 merge 应保留 ARCHIVED 状态：后到的 PENDING 新通知不能把归档状态改回待取 */
+    @Test
+    fun t37_mergeDoesNotChangeArchivedStatus() {
+        val archivedExisting = PickupItem(
+            id = 15L,
+            code = "4-5-4-6729",
+            station = "枫林西路中联公寓店",
+            courier = "圆通",
+            sourcePkg = "com.android.mms",
+            receivedAt = baseTime - 3600_000,
+            status = PickupItem.STATUS_ARCHIVED,
+            confidence = 0.95f,
+            dedupeKey = "k",
+            rawHash = "h"
+        )
+        val newParsed = PickupParser.parse(
+            NotificationText("【驿小哥】圆通快递已到中联公寓店取件码4-5-4-6729", postTime = baseTime)
+        )!!
+        val merged = PickupRepository.mergeIfRicher(archivedExisting, newParsed,
+            NotificationText("", postTime = baseTime))!!
+        assertEquals(PickupItem.STATUS_ARCHIVED, merged.status)
+        assertEquals(15L, merged.id)
+    }
+
+    /** C-08 merge generic→specific：旧 station/courier 都是 generic，新 station/courier 都是具体，应覆盖 */
+    @Test
+    fun t38_mergeGenericCourierToSpecific() {
+        // 故意让 existing 自身就是 generic 的，这样 smsParsed（specific）一定能覆盖
+        val existing = PickupItem(
+            code = "90638161",
+            station = "丰巢柜",            // generic
+            courier = null,                // generic（null = 无价值）
+            sourcePkg = "com.fcbox.app",
+            receivedAt = baseTime - 3600_000,
+            status = PickupItem.STATUS_PENDING,
+            confidence = 0.75f,
+            dedupeKey = "k", rawHash = "h"
+        )
+        // FC-02 同款：带 D速快递（具体承运商），station 是具体地址
+        val sms = NotificationText(
+            "【丰巢】请凭取件码『90638161』至星雨华府6号楼西丰巢快递柜取D速快递的包裹。",
+            postTime = baseTime
+        )
+        val smsParsed = PickupParser.parse(sms)!!
+        // smsParsed.courier 应为 "D速快递"（TAKE_COURIER_REGEX 匹配）
+        assertNotNull("smsParsed 应识别到承运商 D速快递", smsParsed.courier)
+        val merged = PickupRepository.mergeIfRicher(existing, smsParsed, sms)!!
+        // station 从 generic 丰巢柜 升级到 specific 星雨华府6号楼
+        assertTrue("station 应升级为具体地址", merged.station.contains("号楼"))
+        // courier 也应从 null 变成 D速快递
+        assertEquals("D速快递", merged.courier)
+    }
+
+    /** C-09 merge deadline 保留更晚的：旧 deadline=较晚（12-15），新 deadline=较早（12-01），应保留较晚的旧值 */
+    @Test
+    fun t39_mergeDeadlineKeepsLater() {
+        val laterDeadline = LocalDateTime.of(2026, 12, 15, 23, 59)
+            .atZone(zone).toInstant().toEpochMilli()
+        val earlierDeadline = LocalDateTime.of(2026, 12, 1, 23, 59)
+            .atZone(zone).toInstant().toEpochMilli()
+        val existing = PickupItem(
+            code = "57276710",
+            station = "昆嵛新城",
+            courier = null,
+            sourcePkg = "com.android.mms",
+            receivedAt = baseTime - 3600_000,
+            status = PickupItem.STATUS_PENDING,
+            confidence = 0.85f,
+            dedupeKey = "k", rawHash = "h",
+            deadline = laterDeadline
+        )
+        // 新通知解析出更早的 deadline
+        val parsedWithEarlier = PickupItem(
+            code = "57276710",
+            station = "昆嵛新城6号楼",  // station 更具体，保证 merge 返回非 null
+            courier = null,
+            sourcePkg = "com.example.app",
+            receivedAt = baseTime,
+            status = PickupItem.STATUS_PENDING,
+            confidence = 0.88f,
+            dedupeKey = "k", rawHash = "h",
+            deadline = earlierDeadline
+        )
+        // 构造一个 ParseResult 壳走 mergeIfRicher
+        // 直接用 PickupRepository.mergeIfRicher 需要 ParseResult，这里测纯逻辑：先看 merge 是否返回 null
+        // 因为 station 更具体，应合并（非 null）且保留较晚的 deadline
+        val pickups = listOf(existing, parsedWithEarlier)
+        // 用 PickupRepository 的内部 mergeFieldsIfRicher 不容易直接调用，改为 parse + 构造更方便：
+        val sms = NotificationText(
+            "【丰巢】您的包裹已到【昆嵛新城6号楼】丰巢柜，取件码57276710，超48小时将计费。",
+            postTime = baseTime
+        )
+        val smsParsed = PickupParser.parse(sms)!!
+        // sms 自己也解析出一个 48h 的 deadline（baseTime+48h），比 existing 的 12-15 早
+        // 所以 merge 后应保留 existing 的较晚 deadline
+        val merged = PickupRepository.mergeIfRicher(existing, smsParsed, sms)
+        assertNotNull(merged)
+        merged?.let { assertEquals("应保留较晚的旧 deadline", laterDeadline, it.deadline) }
+    }
+
+    /** C-10 无 DEADLINE_CUE 的裸绝对时间戳不应被当成截止（防止"已到达 2026-11-29 10:30"被误抓） */
+    @Test
+    fun t40_absoluteDateTimeRequiresDeadlineCue() {
+        val body = "【中通快递】您的快递已到达2026-11-29 10:30望京SOHO菜鸟驿站，请凭16-4-0831取件"
+        val r = PickupParser.parse(NotificationText(body, postTime = baseTime))!!
+        assertEquals("16-4-0831", r.code)
+        assertNull("无 cue 的绝对时间戳不应被当成 deadline", r.deadlineMillis)
+    }
+
+    /** C-11 费率 "元/每" 和 免费保管 并存时，免费保管时长应被保留（费率先过滤掉跟费率连在一起的时长，
+     *  剩下的免费保管时长仍可用）—— 本质是 CX-10 的专门单测形式 */
+    @Test
+    fun t41_freeStorageDurationNotSuppressedBySameTextFee() {
+        val body = "【丰巢】会员专享:您有1件包裹享7天免费保管,取件码11223344,至XX花园丰巢柜取件,非会员超时按0.5元/12小时计费。"
+        val r = PickupParser.parse(NotificationText(body, postTime = baseTime))!!
+        assertEquals("11223344", r.code)
+        assertNotNull("免费保管时长应被识别成 deadline", r.deadlineMillis)
+    }
+
+    /** C-12 DeadlineParser 「保管至明晚20点」应正确解析成次日 20:00（明晚 = 明天晚上 8 点） */
+    @Test
+    fun t42_mingWan20PointsParseAsNextDay2000() {
+        val body = "【丰巢】您的快递已入柜,取件码384920,保管至明晚20点,请及时取件。"
+        val r = PickupParser.parse(NotificationText(body, postTime = baseTime))!!
+        assertNotNull("明晚20点应被识别为 deadline", r.deadlineMillis)
+        val actualFmt = java.time.Instant.ofEpochMilli(r.deadlineMillis!!)
+            .atZone(zone).toLocalDateTime()
+            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        assertEquals("明晚20点应是次日20:00", "2026-12-01 20:00", actualFmt)
+    }
+
+    /** C-13 多个 Courier 时按离码距离的精确计算：码前先出"圆通"，后 1 字再出"韵达"，按绝对距离韵达更近 */
+    @Test
+    fun t43_courierDistanceBoundaryTwoCharsApart() {
+        // "韵达" 直接跟在码前，比远在前面的"圆通"更近
+        val body = "【驿站】圆通包裹已到XX驿站,韵达取件码2-6-53请凭码取件"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("韵达", r.courier)
+    }
+
+    /** C-14 BC-02 反向验证：短码 12345 + 有位置线索（菜鸟驿站） → 应该接受（有 hint 不算模板伪码） */
+    @Test
+    fun t44_shortCodeWithLocationHintAccepted() {
+        val body = "【菜鸟驿站】您的包裹已到菜鸟驿站,请凭6729取件。"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("6729", r.code)
+    }
 }

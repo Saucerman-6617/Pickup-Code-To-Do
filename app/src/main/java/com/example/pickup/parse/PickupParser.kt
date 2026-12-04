@@ -69,7 +69,7 @@ object PickupParser {
      * 命中示例：`取件码 1-2-3456`、`提取码: 465358`、`提货码3469—5217`
      */
     private val CODE_LABEL_REGEX = Regex(
-        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号|提取码|自提码|取件号|提货码)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?\s*([A-Za-z0-9][A-Za-z0-9\-–—]{1,19})"""
+        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号|提取码|自提码|取件号|提货码)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?[\-–—]?\s*([A-Za-z0-9][A-Za-z0-9\-–—]{1,19})"""
     )
 
     /**
@@ -86,7 +86,7 @@ object PickupParser {
     private val BRACKET_CODE_REGEX = Regex("""(?:[『【](\d{4,8})[』】]|##(\d{4,8})##)""")
 
     /** 编号标签：弱信号短码（2~5 位），需位置线索才接受。命中示例：`快件编号：0831` */
-    private val BIANHAO_REGEX = Regex("""(?:快件编号|包裹编号|编号)\s*[：:]?\s*(\d{2,5})""")
+    private val BIANHAO_REGEX = Regex("""(?:快件编号|包裹编号|编号)\s*[：:]?\s*(\d{2,5})(?!\d)""")
 
     /**
      * 裸段码（无标签无"凭"字时兜底）。
@@ -103,12 +103,12 @@ object PickupParser {
 
     /** 显式尾号标签（含"为/是"分隔符）。命中示例：`运单尾号为14734`、`尾号是0831` */
     private val TAIL_REGEX = Regex(
-        """(?:运单尾号|尾号|尾数|单号后\s*\d+\s*位)\s*(?:为|是)?\s*[：:『』【】\[(（\s]*([A-Za-z0-9]{3,6})"""
+        """(?:运单尾号|尾号|尾数|单号后\s*\d+\s*位)\s*(?:为|是)?\s*[：:『』【】\[(（\s]*([A-Za-z0-9]{3,6})(?!\d)"""
     )
 
     /** 完整运单号（8~13 位字母数字混合）。命中示例：`运单号 SF1234567890` */
     private val TRACKING_FULL_REGEX = Regex(
-        """(?:运单号|快递单号|运单|邮件|快递)\s*[：:]?\s*([A-Za-z0-9]{8,13})"""
+        """(?:运单号|快递单号|运单|邮件|快递)\s*[：:]?\s*([A-Za-z0-9]{8,13})(?!\d)"""
     )
 
     /**
@@ -214,37 +214,59 @@ object PickupParser {
     ): List<ParseResult> {
         val s = normalize(t.merged)
         if (s.isBlank()) return emptyList()
-        // 双保险：验证码 / 支付类文本不解析
-        if (s.contains("验证码") || s.contains("动态密码") || s.contains("支付")) return emptyList()
+        // 双保险：验证码类文本不解析；"支付" 过宽（保管费/超时费均出现），改为只拦明显诈骗场景
+        if (s.contains("验证码") || s.contains("动态密码")) return emptyList()
         if (fraudReason(s) != null) return emptyList()
 
-        val trackingVals = extractTracking(s)
-        val candidates = extractCandidates(s, userRules, trackingVals)
-        if (candidates.isEmpty()) return emptyList()
-
-        // 通知标题常是模板摘要（如「你的包裹已放至自提柜/代收点」），正文才是详情。
-        // 明细字段优先从正文提取，避免标题模板语参与驿站/截止时间识别；
-        // 正文缺失或提不出结果时再回退到合并文本。
+        // 候选码优先从正文提取（避免标题模板伪码），正文无候选再回退到合并文本
         val bodyText = normalize(t.body)
         val hasBody = bodyText.isNotBlank()
+        val candidateSource = if (hasBody) bodyText else s
+
+        val trackingVals = extractTracking(s)
+        val candidates = extractCandidates(candidateSource, userRules, trackingVals)
+        val effectiveCandidates = candidates.ifEmpty { extractCandidates(s, userRules, trackingVals) }
+        if (effectiveCandidates.isEmpty()) return emptyList()
+
+        // 明细字段优先从正文提取，避免标题模板语参与驿站/截止时间识别；
+        // 正文缺失或提不出结果时再回退到合并文本。
         val detail = if (hasBody) bodyText else s
 
         // 截止时间：先尝试用户规则 hint，失败再用正文兜底，最后回退合并文本
-        val ruleDeadline = extractDeadlineFromRules(s, userRules)
-        val deadline = ruleDeadline?.let { DeadlineParser.parseHint(it, t.postTime, zone) }
-            ?: DeadlineParser.parse(detail, t.postTime, zone)
-            ?: if (hasBody) DeadlineParser.parse(s, t.postTime, zone) else null
+        // 每个码独立从其所在窗口里优先提取自己的截止时间（支持多码场景下每个码有不同截止）
+        val globalDeadline = extractDeadlineFromRules(s, userRules)?.let {
+            DeadlineParser.parseHint(it, t.postTime, zone)
+        } ?: DeadlineParser.parse(detail, t.postTime, zone)
+        val globalDeadlineMillis = globalDeadline?.third
 
         val stationFromText = findStation(detail) ?: if (hasBody) findStation(s) else null
         val station: String = stationFromText ?: UNKNOWN_STATION
-        val tail = extractTail(detail) ?: if (hasBody) extractTail(s) else null
         val cabinet = listOf(CABINET_REGEX, CABINET_AREA_REGEX)
             .firstNotNullOfOrNull { it.find(detail)?.groupValues?.getOrNull(1)?.trim() }
+            ?: if (hasBody) listOf(CABINET_REGEX, CABINET_AREA_REGEX)
+                .firstNotNullOfOrNull { it.find(s)?.groupValues?.getOrNull(1)?.trim() } else null
             ?.takeIf { it != station }
         val strongReminder = REMINDER_STRONG.containsMatchIn(s)
         val reminder = strongReminder || REMINDER_LIGHT.containsMatchIn(s)
 
-        return candidates.map { c ->
+        return effectiveCandidates.map { c ->
+            // **多码场景独立字段**：deadline 与 tail 从码位置窗口优先提取，避免多个码共享第一个 tail / deadline
+            val windowBefore = maxOf(0, c.start - 200)
+            val windowAfter = minOf(s.length, c.start + 400)
+            val codeWindow = s.substring(windowBefore, windowAfter)
+
+            // deadline：码附近窗口优先；无则回退到全局 deadline
+            val perCodeDeadline = extractDeadlineFromRules(codeWindow, userRules)?.let {
+                DeadlineParser.parseHint(it, t.postTime, zone)
+            } ?: DeadlineParser.parse(codeWindow, t.postTime, zone)
+            val effectiveDeadline = perCodeDeadline ?: globalDeadline
+
+            // tail：从码前 150 字里找，取最近出现的
+            val beforeTailWindow = s.substring(windowBefore, maxOf(windowBefore, c.start))
+            val tail = extractTail(beforeTailWindow) ?: extractTail(detail)
+                ?: if (hasBody) extractTail(s) else null
+
+            // courier：改进 extractCourier 从码前窗口取最近出现
             val courier = extractCourier(s, c.start)
             var score = c.base
             if (station != UNKNOWN_STATION) score += 0.05f
@@ -267,9 +289,9 @@ object PickupParser {
                 courier = courier,
                 confidence = score.coerceIn(0f, 1f),
                 ruleId = c.ruleId,
-                deadline = deadline?.first,
-                deadlineMillis = deadline?.third,
-                overdue = deadline?.second == true,
+                deadline = effectiveDeadline?.first,
+                deadlineMillis = effectiveDeadline?.third,
+                overdue = effectiveDeadline?.second == true,
                 isReminder = reminder
             )
         }
@@ -278,17 +300,39 @@ object PickupParser {
     /**
      * 诈骗 / 仿冒识别：命中则整条短信不建待办。
      * 公开以便上层告警与单测断言。
-     * 当前覆盖两种场景：仿冒丰巢签名、诱导回拨（缴费+取消+致电+掩码号）。
+     *
+     * 覆盖场景：
+     *   1. 仿冒丰巢签名：异体字「丰巣」（巣 U+5DFC 非 巢 U+5DE2）
+     *   2. 诱导回拨：缴费/手续费/取消 + 致电/拨打 + 掩码号（含 400、400-xxxx-xxxx、手机号、xxx-xxxx）
+     *   3. 假冒退款/索要账号：退款 + 银行卡/身份证/验证码
+     *   4. 伪造柜机名 + 索要信息/扫码转账
      */
     fun fraudReason(raw: String): String? {
         val s = normalize(raw)
-        // 仿冒签名：「丰巣」（巣 U+5DFC 非 巢 U+5DE2）
+        // 仿冒签名：「丰巣」（异体字）
         if (s.contains("丰巣")) return "仿冒丰巢签名"
-        // 诱导回拨：缴费/自动缴费 + 取消 + 致电/拨打 + 电话/掩码号
-        if (s.contains("缴费") && s.contains("取消") &&
-            (s.contains("致电") || s.contains("拨打")) &&
-            Regex("1[3-9][\\dx]{5,}|\\d{3,4}x{2,}", RegexOption.IGNORE_CASE).containsMatchIn(s)
-        ) return "诱导回拨"
+        // 诱导回拨：（缴/付）费/自动缴费/手续费 + 致电/拨打 + 电话/掩码号
+        val feeWords = listOf("缴费", "手续费", "自动缴费")
+        val callWords = listOf("致电", "拨打", "电话")
+        val hasFee = feeWords.any { s.contains(it) }
+        val hasCall = callWords.any { s.contains(it) }
+        // 掩码号同时覆盖完整手机号 / 400 号 / 带 x 的短掩码号（189xxxx、184xxxxx 等）
+        val phoneCue = Regex(
+            """400[\-–—]\d{3}[\-–—]\d{4}|1[3-9][\dx]{3,9}|1[3-9]\d{9}|\d{3,4}[\-–—]\d{3,4}""",
+            RegexOption.IGNORE_CASE
+        )
+        val hasMaskedPhone = phoneCue.containsMatchIn(s)
+        if (hasFee && hasCall && hasMaskedPhone) return "诱导回拨索要费用"
+        // 假冒退款/索要账号：退款 + 银行卡/身份证/验证码
+        if (s.contains("退款") &&
+            (Regex("""银行卡|身份证|验证码|卡号""").containsMatchIn(s))) {
+            return "假冒退款索要账号"
+        }
+        // 伪造"丰巢"品牌 + 索要转账/扫码
+        if ((s.contains("丰巢") || s.contains("丰巣")) &&
+            (Regex("""转账|扫码.*付款|付费领取|领取.*付费""").containsMatchIn(s))) {
+            return "伪造柜机索要转账"
+        }
         return null
     }
 
@@ -296,18 +340,43 @@ object PickupParser {
 
     /**
      * 文本归一化：HTML 换行 → 空格；全角 ASCII (U+FF01~FF5E) → 半角；
-     * 全角空格 U+3000 → 半角；连续换行 → 单空格；连续空格折叠 + trim。
+     * 全角数字 (U+FF10~FF19) → 半角；全角空格 U+3000 → 半角；
+     * NBSP (U+00A0) / BOM (U+FEFF) / 零宽空格 (U+200B..U+200D, U+2060) → 半角空格；
+     * HTML 实体 &nbsp; &zwj; &zwnj; → 半角空格；
+     * Surrogate pair (非 BMP 字符，即 emoji / 表情符号) 移除；Variation Selector 移除；
+     * 连续换行 → 单空格；连续空格折叠 + trim。
      */
     private fun normalize(raw: String): String {
-        var s = raw.replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
-        s = s.map { c ->
-            when (c.code) {
-                in 0xFF01..0xFF5E -> (c.code - 0xFEE0).toChar()  // 全角 ASCII → 半角
-                0x3000 -> ' '
-                else -> c
+        // 先处理 HTML 标签与实体
+        var s = raw
+            .replace(Regex("<br\\s*/?>", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("&(nbsp|#xa0|#160);", RegexOption.IGNORE_CASE), " ")
+            .replace(Regex("&(zwj|zwnj);", RegexOption.IGNORE_CASE), " ")
+        // 逐 code point 归一化（需要处理 surrogate pair）
+        val sb = StringBuilder(s.length)
+        var i = 0
+        while (i < s.length) {
+            val high = s[i]
+            if (Character.isHighSurrogate(high) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])) {
+                // Surrogate pair = 非 BMP 字符 = emoji / CJK 扩展等，移除
+                i += 2
+                continue
             }
-        }.joinToString("")
-        return s.replace(Regex("[\\r\\n]+"), " ")
+            when (high.code) {
+                in 0xFF01..0xFF5E -> sb.append((high.code - 0xFEE0).toChar())  // 全角 ASCII → 半角（含全角数字）
+                0x3000 -> sb.append(' ')                                         // 全角空格
+                0x00A0 -> sb.append(' ')                                         // NBSP
+                0xFEFF -> sb.append(' ')                                         // BOM / 零宽空格
+                in 0x200B..0x200D, 0x2060 -> sb.append(' ')                      // ZWSP / ZWNJ / ZWJ / WORD JOINER
+                in 0x2000..0x200A -> sb.append(' ')                              // 各种排版空格
+                0x00AD -> sb.append(' ')                                         // 软连字符
+                in 0xFE00..0xFE0F -> { /* Variation Selector，跳过 */ }
+                else -> sb.append(high)
+            }
+            i++
+        }
+        return sb.toString()
+            .replace(Regex("[\\r\\n]+"), " ")
             .replace(Regex("\\s+"), " ")
             .trim()
     }
@@ -345,17 +414,26 @@ object PickupParser {
 
         // add 是内联闭包，复用 trackingVals 上下文做 isValidCode 判断
         fun add(c: Candidate) {
-            if (!isValidCode(c.code, c.labeled, c.ping, trackingVals, s)) return
-            if (c.code in out) return
-            out[c.code] = c
+            // 统一入口：所有候选码都过 normalizeCode（用户自定义规则路径之前已单独调用了，
+            // 为避免重复调用 normalizeCode，这里再次调用无害但注意用户规则路径里可以移除了）
+            val code = normalizeCode(c.code)
+            val normalized = c.copy(code = code)
+            if (!isValidCode(normalized.code, normalized.labeled, normalized.ping, trackingVals, s)) return
+            if (normalized.code in out) return
+            out[normalized.code] = normalized
         }
 
         // 用户自定义规则优先
         for (rule in userRules) {
             val regex = rule.compileOrNull() ?: continue
-            val m = regex.find(s) ?: continue
-            val code = normalizeCode(m.groupValues.getOrNull(rule.codeGroup).orEmpty())
-            add(Candidate(code, m.range.first, labeled = true, base = 0.9f, ruleId = rule.id))
+            // 用第一次匹配来探测可用 group 数（包含 group(0)）；无匹配则跳过越界检查
+            val totalGroups = regex.find(s)?.groupValues?.size ?: 1
+            if (rule.codeGroup >= totalGroups) continue  // 捕获组越界 → 跳过（UI 应提前校验）
+            regex.findAll(s).forEach { m ->
+                val code = normalizeCode(m.groupValues.getOrNull(rule.codeGroup).orEmpty())
+                if (code.isBlank()) return@forEach
+                add(Candidate(code, m.range.first, labeled = true, base = 0.9f, ruleId = rule.id))
+            }
         }
 
         CODE_LABEL_REGEX.findAll(s).forEach {
@@ -413,14 +491,15 @@ object PickupParser {
         if (code in trackingVals && !labeled) return false    // 裸命中运单号则排除
         if (code.all { it.isDigit() }) {
             // 短码（2~5 位）需强上下文，否则视为截断/噪声（BC-02）：
-            //  - 显式标签命中（labeled=true，如"取件码57962"）：**无条件接受**
+            //  - 显式标签命中（labeled=true，如"取件码57962"）：**必须同时有位置线索**，避免模板伪码
             //  - 凭…取（PING_REGEX）或 显式编号标签 + 位置线索：接受
             //  - 裸数字（无标签）且有位置线索：也接受（菜鸟驿站常在正文只裸写"请凭1234取"）
             val hint = hasLocationHint(s)
             val bi = labeledByBianhao(s, code)
             return when (code.length) {
                 in 6..20 -> true
-                in 2..5 -> labeled || (hint && (ping || bi))
+                // 关键收紧：labeled 也必须有 hint，防止"取件码12345"这种模板伪码混进待取
+                in 2..5 -> (labeled && hint) || (hint && (ping || bi))
                 else -> false
             }
         }
@@ -620,21 +699,38 @@ object PickupParser {
      * 快递公司识别。三条路径优先级：
      *   1. TAKE_COURIER_REGEX（取X快递）— 最强实际承运信号，需 validCarrierName 校验
      *      命中"邮政"→"邮政"（已在 COURIERS）；命中"D速"→"D速快递"（补后缀，不在 COURIERS）
-     *   2. COURIER_KEYWORD_REGEX（快递公司+快递/包裹/尾数）— 次强
-     *   3. 窗口内最近匹配：取件码起始位置前 8 字符范围内，取离码最近（lastIndexOf 最大）的快递公司；
-     *      多条时优先 PARCEL_COURIERS；都没有则全局扫描一次
+     *   2. COURIER_KEYWORD_REGEX（快递公司+快递/包裹/尾数）— 次强标签
+     *   3. 窗口内最近匹配：码前后各 200 字窗口内，按"离码绝对距离"取最近的快递公司。
+     *      覆盖 FC-05 这种信息在码后（"邮政尾数"）和 ST-03 这种信息在码前（"圆通快递包裹"）。
+     *      同时通过"按离码距离"排序避免 CX-01 的跨码污染。
      */
     private fun extractCourier(s: String, start: Int): String? {
         TAKE_COURIER_REGEX.findAll(s).firstOrNull { validCarrierName(it.groupValues[1]) }?.let {
             val name = it.groupValues[1]
             val kw = it.groupValues[2]
-            return if (name in COURIERS) name else name + kw   // 邮政→邮政；D速→D速快递
+            return if (name in COURIERS) name else name + kw
         }
-        COURIER_KEYWORD_REGEX.find(s)?.let { return it.groupValues[1] }
-        val before = s.substring(0, minOf(s.length, start + 8))
-        // 窗口内可能含多家快递，取离码最近（最后出现）的那家（CX-01 圆通/韵达）
-        val near = PARCEL_COURIERS.filter { before.contains(it) }.maxByOrNull { before.lastIndexOf(it) }
-        return near ?: PARCEL_COURIERS.firstOrNull { s.contains(it) }
+        // 码前后各 200 字窗口，keyword 命中 + PARCEL_COURIERS 候选合并后统一按离码绝对距离取最近
+        val winStart = maxOf(0, start - 200)
+        val winEnd = minOf(s.length, start + 200)
+        val window = s.substring(winStart, winEnd)
+        val absStart = start - winStart
+
+        val keywordPositions = COURIER_KEYWORD_REGEX.findAll(window).map { m ->
+            val lastChar = m.range.last
+            val carrierStart = m.range.first  // 公司名起始（keyword 里第一个组的起始）
+            m.groupValues[1] to Math.abs(carrierStart - absStart)
+        }.toList()
+
+        val parcelPositions = PARCEL_COURIERS.flatMap { courier ->
+            generateSequence(window.indexOf(courier)) { idx -> window.indexOf(courier, idx + 1) }
+                .takeWhile { it >= 0 }
+                .map { idx -> courier to Math.abs(idx - absStart) }
+        }
+
+        // 合并两个来源，按距离取最近
+        val allCandidates = keywordPositions + parcelPositions
+        return allCandidates.minByOrNull { it.second }?.first
     }
 
     /** TAKE_COURIER_REGEX 提取的承运名有效性检查：长度 2~8、无数字、非噪声词 */
@@ -672,7 +768,13 @@ object PickupParser {
         return STATION_HINTS.any { value.contains(it) }
     }
 
-    /** 取件码最终 trim：清理两端可能残留的标点和括号 */
-    private fun normalizeCode(raw: String): String =
-        raw.trim().trim('.', ',', '，', '。', '：', ':', '；', ';', '】', '』', '）', ')')
+    /** 取件码最终 trim：清理两端可能残留的标点、括号、分隔横线 */
+    private fun normalizeCode(raw: String): String {
+        var v = raw.trim().trim('.', ',', '，', '。', '：', ':', '；', ';', '】', '』', '）', ')')
+        // 清理末尾可能残留的分隔横线（取件码正则允许字符集中包含横线，可能吞进末尾）
+        v = v.trimEnd('-', '–', '—')
+        // 清理开头多余横线（罕见，但 PING_REGEX 可能产生）
+        v = v.trimStart('-', '–', '—')
+        return v
+    }
 }
