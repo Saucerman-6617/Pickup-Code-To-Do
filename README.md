@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.11（versionCode 12）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.12（versionCode 13）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.11）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.12）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
 
 ---
 
@@ -27,28 +27,17 @@
 
 ## 📋 更新日志
 
-### v1.1.11（2026-12-05）
+### v1.1.12（2026-12-05）
 
-**代码审计问题集中修复：解析准确性、数据一致性与稳定性**
+**解析修复：柜机品牌兜底快递公司**
 
-🔍 **解析修复**
-- 修正多码场景候选码位置偏移：候选来自通知正文时，后续截止时间 / 运单尾号 / 快递公司提取窗口改用合并文本坐标，避免标题较长时整体错位、字段漏取
-- 全局截止时间在正文解析失败时回退到「标题 + 正文」合并文本，不再因截止时间只写在标题而丢失
-- 同码多条记录选 `pickBestBase` 时，状态与信息完整度权重不再被 receivedAt 的量级淹没，真正按「PENDING > 信息最全 > 最新」选取保留行
-
-💾 **数据一致性**
-- 编辑取件码后若与另一条记录 `dedupeKey` 相同，事务内先合并冲突行再更新，修复唯一索引冲突导致的崩溃
-- 补齐数据库 v1 → v2 迁移（新增 `deadline` 列），老版本用户升级不再抛 `IllegalStateException`
-- 用户自定义规则持久化 `id`，同名规则可独立编辑 / 删除，修复误删误改
-- 手动新增 / 批量导入的数据库异常改为返回「保存失败」并逐条隔离，单条失败不影响其余条目
-
-🔐 **安全与稳定性**
-- 桌面小组件广播接收器增加签名级权限 `WIDGET_ACTION`，阻止第三方应用伪造广播篡改取件状态
-- 小组件异步任务改用局部协程作用域，避免实例级 scope 长期不取消
-- 移除未使用的 `alreadySeen` 去重缓存与 `purgeOld` 查询
+🛠️ **修复内容**
+- 修复丰巢等柜机短信未点名具体承运商时「快递公司」为空的问题：当正文只出现柜机品牌（丰巢 / 速递易 / 云柜）而未识别到真实快递公司时，回退用柜机品牌作为来源展示
+- 保持原有优先级：文本中同时出现真实承运商（如顺丰）时仍以其为准，避免柜机品牌抢占真实快递公司
+- 新增回归用例：`【丰巢】凭取件码19480516至…丰巢柜取件，18小时内免费…` → 取件码 19480516、快递公司「丰巢」
 
 🧪 **回归验证**
-- 76 条单元测试全部通过；Release（versionCode 12）与 Debug 构建成功，lint 通过
+- 77 条单元测试全部通过；Release（versionCode 13）构建成功，lint 通过
 
 更早版本见 [GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)。
 
@@ -210,7 +199,7 @@ app/src/main/java/com/example/pickup/
     └── DisplayText.kt         # 列表详情单行拼装
 
 app/src/test/java/com/example/pickup/
-└── PickupParserCasesTest.kt   # 56 条文档用例 + T01–T30 解析回归测试 + C-01～C-19 批次 C 边界回归（76 单测全绿）
+└── PickupParserCasesTest.kt   # 56 条文档用例 + T01–T30 解析回归测试 + C-01～C-19 批次 C 边界回归（77 单测全绿）
 ```
 
 ---
@@ -295,7 +284,7 @@ keyPassword=******
 
 ## 🧪 测试
 
-`app/src/test/java/com/example/pickup/PickupParserCasesTest.kt` 覆盖 **76 个单测全部通过**：
+`app/src/test/java/com/example/pickup/PickupParserCasesTest.kt` 覆盖 **77 个单测全部通过**：
 
 - 《快递取件码解析_测试用例集_优化版》56 条文档用例（丰巢柜机、菜鸟 / 连锁驿站、社区代收点、自营网点、快递员个人号、复杂边界与诈骗样本）
 - 批次 A/B 回归：多码提取、去重合并、来源过滤、驿站名清洗（「已到达」「已到站」「包裹在 + 地址」）、运单尾号、截止时间与置信度、Repository 合并逻辑（generic→specific 升级、deadline 清理、cabinet 清理、信息量对比）

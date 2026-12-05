@@ -247,6 +247,17 @@ class PickupParserCasesTest {
         assertEquals(listOf("57276710", "384920"), results.map { it.code })
     }
 
+    /** 丰巢短信未点名具体承运商时，快递公司应回退为柜机品牌「丰巢」 */
+    @Test
+    fun fcCabinetBrandFallbackCourier() {
+        val text = "【丰巢】凭取件码19480516至圣华盾防护科技股份有限公司门口丰巢柜取件，18小时内免费。有疑问联系快递员。"
+        val result = parse(text)
+        assertNotNull(result)
+        assertEquals("19480516", result!!.code)
+        assertEquals("丰巢", result.courier)
+        assertTrue(result.station.contains("圣华盾"))
+    }
+
     @Test
     fun cx11_dedupSameContent() {
         val text = "【中通快递】凭3-5-5200到王楼兔喜取尾号6996包裹。<br/>【中通快递】凭3-5-5200到王楼兔喜取尾号6996包裹。"

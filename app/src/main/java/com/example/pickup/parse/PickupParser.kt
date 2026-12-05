@@ -741,7 +741,11 @@ object PickupParser {
 
         // 合并两个来源，按距离取最近
         val allCandidates = keywordPositions + parcelPositions
-        return allCandidates.minByOrNull { it.second }?.first
+        allCandidates.minByOrNull { it.second }?.let { return it.first }
+        // 兜底：正文未点名任何实际承运商，但明确来自柜机品牌（丰巢/速递易/云柜）时，
+        // 用柜机品牌作为「快递公司」来源展示。仅在真实承运商完全缺失时启用，
+        // 避免「丰巢」抢占「顺丰」等真实快递公司（PT-05）。
+        return CABINET_BRANDS.firstOrNull { s.contains(it) }
     }
 
     /** TAKE_COURIER_REGEX 提取的承运名有效性检查：长度 2~8、无数字、非噪声词 */
