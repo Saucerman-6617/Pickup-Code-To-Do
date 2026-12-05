@@ -877,4 +877,154 @@ class PickupParserCasesTest {
         val r = PickupParser.parse(NotificationText(body))!!
         assertEquals("6729", r.code)
     }
+
+    // —— C-15 SourceFilter：已送达正/反向回归 ——
+
+    /** C-15-01 正向：菜鸟驿站「包裹已送达，请凭取货码XX领取」应放行（已送达≠已签收） */
+    @Test
+    fun t45_cainiaoDeliveredShouldPassFilter() {
+        val text = NotificationText(
+            "【菜鸟驿站】您好，您微信小店的包裹已送达，请您凭取货码30-1-6003至汇悦城二期西北角领取包裹。"
+        )
+        assertTrue(
+            "菜鸟驿站包裹已送达应放行（已送达=到驿站，不是已签收）",
+            SourceFilter.isPickupCandidate(text)
+        )
+    }
+
+    /** C-15-02 正向：丰巢「包裹已送达XX柜」应放行 */
+    @Test
+    fun t46_fengchaoDeliveredShouldPassFilter() {
+        val text = NotificationText(
+            "【丰巢】您的快递已送达至小区东门丰巢柜，请凭取件码 57276710 取件"
+        )
+        assertTrue(
+            "丰巢已送达至柜应放行",
+            SourceFilter.isPickupCandidate(text)
+        )
+    }
+
+    /** C-15-03 反向：已送达 + 本人签收 → 组合负面拦截 */
+    @Test
+    fun t47_deliveredAndSignedShouldBeRejected() {
+        val text = NotificationText("您的快递已送达，签收人：本人签收")
+        assertFalse(
+            "已送达+本人签收应被组合负面拦截",
+            SourceFilter.isPickupCandidate(text)
+        )
+    }
+
+    /** C-15-04 反向：已送达 + 妥投 → 组合负面拦截 */
+    @Test
+    fun t48_deliveredAndTuotouShouldBeRejected() {
+        val text = NotificationText("【物流】您的包裹已送达，状态：妥投")
+        assertFalse(
+            "已送达+妥投应被组合负面拦截",
+            SourceFilter.isPickupCandidate(text)
+        )
+    }
+
+    /** C-15-05 反向：已签收（已被纯负面词拦截，非组合） */
+    @Test
+    fun t49_signedWithoutDeliveredRejected() {
+        val text = NotificationText("【中通】快递已签收，签收人：本人")
+        assertFalse(
+            "已签收应被纯负面词直接拦截",
+            SourceFilter.isPickupCandidate(text)
+        )
+    }
+
+    // —— C-16 PING_REGEX：副词修饰结构（免费取/及时取等） ——
+
+    /** C-16-01 PING_REGEX 应捕获「凭XX免费取」（用户原始故障场景） */
+    @Test
+    fun t50_pingRegexHandlesFreePickup() {
+        val body = "【驿小哥】您的快递韵达，已到枫林西路中联重科智慧产业城公寓楼，凭5-4-3-5746免费取，如有疑问可到店咨询，谢谢。"
+        assertTrue(SourceFilter.isPickupCandidate(NotificationText(body)))
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("5-4-3-5746", r.code)
+        assertEquals("韵达", r.courier)
+        assertTrue(
+            "驿站应含枫林西路或公寓楼，实际: ${r.station}",
+            r.station.contains("枫林西路") || r.station.contains("公寓楼")
+        )
+        // 修复前 ruleId=R05（SEGMENT 兜底）、confidence≈0.95；
+        // 修复后 ruleId=R04（PING 命中）、confidence=1.0
+        assertEquals("R04", r.ruleId)
+        assertTrue("confidence 应 >= 1.0", r.confidence >= 0.99f)
+    }
+
+    /** C-16-02 PING_REGEX 应捕获「凭XX及时取」 */
+    @Test
+    fun t51_pingRegexHandlesTimelyPickup() {
+        val body = "【菜鸟驿站】请凭取件码3-2-1-4729及时取件，超时将产生保管费。"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("3-2-1-4729", r.code)
+    }
+
+    /** C-16-03 PING_REGEX 应捕获「凭XX尽快领取」 */
+    @Test
+    fun t52_pingRegexHandlesAsSoonAsPickup() {
+        val body = "【丰巢】您的包裹请凭9-8-7-6543尽快领取。"
+        val r = PickupParser.parse(NotificationText(body))!!
+        assertEquals("9-8-7-6543", r.code)
+    }
+
+    /** C-16-04 原有 PING_REGEX 场景（凭XX来取 / 凭XX到XX领）不应被破坏 */
+    @Test
+    fun t53_pingRegexOriginalPatternsStillWork() {
+        val a = PickupParser.parse(NotificationText("【中通】请凭4-5-4-4131来取"))!!
+        assertEquals("4-5-4-4131", a.code)
+        val b = PickupParser.parse(NotificationText("凭7890到菜鸟驿站领"))!!
+        assertEquals("7890", b.code)
+    }
+
+    // —— C-17 SourceFilter：DELIVERED_AND_SIGNED 模板排除 ——
+
+    /** C-17-01 正向：催取模板「若已领取请忽略」应放行（之前被 DELIVERED_AND_SIGNED 误拦截） */
+    @Test
+    fun t54_deliveredAndIfAlreadyPickedUpShouldPass() {
+        val body = "【菜鸟驿站】包裹已送达，请凭取件码5-4-3-5746取件，若已领取请忽略。"
+        assertTrue(
+            "若已领取请忽略 是催取模板，应放行",
+            SourceFilter.isPickupCandidate(NotificationText(body))
+        )
+        val r = PickupParser.parse(NotificationText(body))
+        assertNotNull(r)
+    }
+
+    /** C-17-02 正向：催取模板「如已签收请忽略」应放行 */
+    @Test
+    fun t55_deliveredAndIfAlreadySignedShouldPass() {
+        val body = "【丰巢】快递已送达至丰巢柜，请凭取件码57276710取件，如已签收请忽略。"
+        assertTrue(
+            "如已签收请忽略 是催取模板，应放行",
+            SourceFilter.isPickupCandidate(NotificationText(body))
+        )
+        assertNotNull(PickupParser.parse(NotificationText(body)))
+    }
+
+    /** C-17-03 正向：催取模板「已签收请忽略」应放行（只有"请忽略"后缀） */
+    @Test
+    fun t56_deliveredAndSignedPleaseIgnoreShouldPass() {
+        val body = "【韵达】您的快递已送达，请凭取件码3-2-1-4729到代收点取件，已签收请忽略。"
+        assertTrue(
+            "已签收请忽略 是催取模板，应放行",
+            SourceFilter.isPickupCandidate(NotificationText(body))
+        )
+        assertNotNull(PickupParser.parse(NotificationText(body)))
+    }
+
+    /** C-17-04 反向：真已完成「已送达+本人签收」且无模板语 → 应拦截（不受模板排除影响） */
+    @Test
+    fun t57_deliveredAndReallySignedShouldBeRejected() {
+        assertFalse(
+            "真已送达+本人签收 应拦截",
+            SourceFilter.isPickupCandidate(NotificationText("您的快递已送达，签收人：本人签收"))
+        )
+        assertFalse(
+            "真已送达+妥投 应拦截",
+            SourceFilter.isPickupCandidate(NotificationText("【物流】您的包裹已送达，状态：妥投"))
+        )
+    }
 }
