@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.10（versionCode 11）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.11（versionCode 12）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.10）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.11）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
 
 ---
 
@@ -27,21 +27,28 @@
 
 ## 📋 更新日志
 
-### v1.1.10（2026-12-05）
+### v1.1.11（2026-12-05）
 
-**SourceFilter + PickupParser 双重修复：菜鸟驿站「包裹已送达」短信 + 驿小哥「凭XX免费取」格式 + 催取模板排除**
+**代码审计问题集中修复：解析准确性、数据一致性与稳定性**
 
-🔧 **SourceFilter 修复**
-- 移除过宽纯负面词 `已送达`，新增 `DELIVERED_AND_SIGNED` 组合判定：仅当同一文本同时命中"已送达"与"本人签收 / 妥投 / 已取走 / 已领取"才拦截
-- 新增 `TEMPLATE_EXCLUSION` 模板排除：「若已/如已 XX 请忽略」「已领取请忽略」这类催取模板同时命中 DELIVERED_AND_SIGNED 和 TEMPLATE_EXCLUSION 时放行，避免把催取模板误判为已完成
+🔍 **解析修复**
+- 修正多码场景候选码位置偏移：候选来自通知正文时，后续截止时间 / 运单尾号 / 快递公司提取窗口改用合并文本坐标，避免标题较长时整体错位、字段漏取
+- 全局截止时间在正文解析失败时回退到「标题 + 正文」合并文本，不再因截止时间只写在标题而丢失
+- 同码多条记录选 `pickBestBase` 时，状态与信息完整度权重不再被 receivedAt 的量级淹没，真正按「PENDING > 信息最全 > 最新」选取保留行
 
-🔧 **PickupParser 修复**
-- `PING_REGEX` 支持副词修饰结构：码与取件动词之间允许 up to 8 字副词（免费取、及时取、尽快领取）
+💾 **数据一致性**
+- 编辑取件码后若与另一条记录 `dedupeKey` 相同，事务内先合并冲突行再更新，修复唯一索引冲突导致的崩溃
+- 补齐数据库 v1 → v2 迁移（新增 `deadline` 列），老版本用户升级不再抛 `IllegalStateException`
+- 用户自定义规则持久化 `id`，同名规则可独立编辑 / 删除，修复误删误改
+- 手动新增 / 批量导入的数据库异常改为返回「保存失败」并逐条隔离，单条失败不影响其余条目
 
-🧪 **回归用例（61 单测全绿）**
-- C-15 SourceFilter 已送达正反向：t45–t49
-- C-16 PING_REGEX 副词修饰结构：t50–t53
-- C-17 SourceFilter 模板排除：t54–t57（若已领取请忽略 / 如已签收请忽略 / 已签收请忽略 放行；真已完成仍拦截）
+🔐 **安全与稳定性**
+- 桌面小组件广播接收器增加签名级权限 `WIDGET_ACTION`，阻止第三方应用伪造广播篡改取件状态
+- 小组件异步任务改用局部协程作用域，避免实例级 scope 长期不取消
+- 移除未使用的 `alreadySeen` 去重缓存与 `purgeOld` 查询
+
+🧪 **回归验证**
+- 76 条单元测试全部通过；Release（versionCode 12）与 Debug 构建成功，lint 通过
 
 更早版本见 [GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)。
 
@@ -66,7 +73,7 @@
 - **手动新增** — 首页「+」手动填写取件码、驿站、柜号、运单尾号、快递公司与截止时间
 - **剪贴板导入** — 手动页「从剪贴板粘贴」一次性解析整段短信，多码时进入逐条核对模式
 - **逐条核对** — 多码导入时以卡片左右滑动逐条核对，可逐张修改；页面顶部展示导入的原始信息
-- **保存结果反馈** — 批量保存后提示「成功 X 条，Y 条已存在，Z 条保存失败」；单条重复保存会说明原因
+- **保存结果反馈** — 批量保存后提示「已保存 X 条」「已更新 N 条，M 条已存在，Z 条保存失败」；单条重复保存会说明原因
 - **截止时间选择器** — 日期 + 时间两步选择，支持一键清除，避免手输格式错误
 
 ### 管理与流转
@@ -152,7 +159,7 @@
 | 解析器 | 纯 Kotlin 正则规则链（`RuleSet` + `PickupParser` + `DeadlineParser` + `UserRule`） |
 | 桌面组件 | `AppWidgetProvider` + `RemoteViewsService` / `RemoteViewsFactory` |
 | 后台任务 | WorkManager 2.10.5，每 24h（6h 弹性窗口）执行归档与清理，无网络/充电约束 |
-| 去重 | `dedupeKey = SHA-256(code + station + trackingTail + yyyyMMdd)` + Room 唯一索引 + `@Transaction upsertIfCodeWithin` 原子操作，彻底消除"先查后插"竞态 |
+| 去重（v1.1.11） | **按 code 查找**（同一天内、`LOWER(code)` 大小写不敏感），同码即合并；`mergeFieldsIfRicher` 负责 station 取更长地址、courier/tail/cabinet 补全空值、deadline 取更晚的。`dedupeKey` 仍保留为 `SHA-256(code + station + trackingTail + yyyyMMdd)` 做唯一索引兜底 |
 
 ---
 
@@ -203,7 +210,7 @@ app/src/main/java/com/example/pickup/
     └── DisplayText.kt         # 列表详情单行拼装
 
 app/src/test/java/com/example/pickup/
-└── PickupParserCasesTest.kt   # 56 条文档用例 + T01–T30 解析回归测试 + C-01～C-17 批次 C 边界回归（61 单测全绿）
+└── PickupParserCasesTest.kt   # 56 条文档用例 + T01–T30 解析回归测试 + C-01～C-19 批次 C 边界回归（76 单测全绿）
 ```
 
 ---
@@ -217,7 +224,7 @@ app/src/test/java/com/example/pickup/
 5. **补充字段**：识别柜号 / 区号、运单尾号（支持「运单尾号为 14734」等写法），并从 11 家常见快递公司名称中匹配来源
 6. **截止时间**：按绝对日期时间、今日 / 明晚 + 时刻、`N 小时 / 天` 相对时长依次折算为绝对时刻；无明确截止线索时不误抓普通时间；早于接收时间则标记逾期
 7. **置信度**：基础 0.5，命中「取件码 / 凭」、有效驿站、运单尾号、快递公司、合理码长分别加分；驿站未知时置信度封顶 0.79，进入「疑似待确认」
-8. **去重入库**：同一天、同一取件码 + 同一驿站 + 同一运单尾号视为同一条记录；同一码再次到达且信息更全时更新原记录（保留状态），信息不更全则忽略
+8. **去重入库**（v1.1.11 起）：按取件码查找（同一天内、大小写不敏感），**相同取件码即视为同一条待办**；后到的信息更全时自动更新原记录（station 取更长地址、courier/tail/cabinet 补全空值、deadline 取更晚的），信息更少则忽略。彻底解决不同渠道同码被当成多条的问题
 9. **催取识别**：识别「超时」「提醒」等催取 / 重发通知，标记为提醒并以中置信处理，不抢占已有高置信待办
 
 ---
@@ -288,11 +295,11 @@ keyPassword=******
 
 ## 🧪 测试
 
-`app/src/test/java/com/example/pickup/PickupParserCasesTest.kt` 覆盖 **61 个单测全部通过**：
+`app/src/test/java/com/example/pickup/PickupParserCasesTest.kt` 覆盖 **76 个单测全部通过**：
 
 - 《快递取件码解析_测试用例集_优化版》56 条文档用例（丰巢柜机、菜鸟 / 连锁驿站、社区代收点、自营网点、快递员个人号、复杂边界与诈骗样本）
 - 批次 A/B 回归：多码提取、去重合并、来源过滤、驿站名清洗（「已到达」「已到站」「包裹在 + 地址」）、运单尾号、截止时间与置信度、Repository 合并逻辑（generic→specific 升级、deadline 清理、cabinet 清理、信息量对比）
-- 批次 C 边界：normalizeCode 统一入口、CODE_LABEL em/en dash 容忍、courier 距离排序、fraud 短掩码号、SourceFilter en dash + 提货码、dedupeKey 大小写、merge 保留 ARCHIVED、"明晚20点"解析、短码安全收紧反向验证、SourceFilter 已送达正反向（C-15）、PING_REGEX 副词修饰结构（C-16）、DELIVERED_AND_SIGNED 模板排除（C-17）
+- 批次 C 边界：normalizeCode 统一入口、CODE_LABEL em/en dash 容忍、courier 距离排序、fraud 短掩码号、SourceFilter en dash + 提货码、dedupeKey 大小写、merge 保留 ARCHIVED、"明晚20点"解析、短码安全收紧反向验证、SourceFilter 已送达正反向（C-15）、PING_REGEX 副词修饰结构（C-16）、DELIVERED_AND_SIGNED 模板排除（C-17）、v1.1.11 同码合并修复（C-18 t58–t63）、v1.1.11 R1 唯一索引冲突防护（C-19 t64–t66：遗留数据碰撞演示、pickBestBase 选优逻辑）
 - 统一模拟接收时间 `2026-11-30 15:00`（Asia/Shanghai），避免相对时间用例随运行日期漂移
 
 ```powershell

@@ -254,22 +254,24 @@ object PickupRepository {
             rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
             deadline = deadline
         )
-        val result = dao.upsertIfCodeWithin(item, from, to) { existing ->
-            mergeFieldsIfRicher(
-                existing = existing,
-                code = trimmedCode,
-                station = trimmedStation,
-                cabinet = trimmedCabinet,
-                tail = trimmedTail,
-                courier = trimmedCourier,
-                sourcePkg = "manual",
-                confidence = 1f,
-                rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
-                deadline = deadline,
-                zone = zone
-            )
-        }
-        WidgetRefresher.refresh(context)
+        val result = runCatching {
+            dao.upsertIfCodeWithin(item, from, to) { existing ->
+                mergeFieldsIfRicher(
+                    existing = existing,
+                    code = trimmedCode,
+                    station = trimmedStation,
+                    cabinet = trimmedCabinet,
+                    tail = trimmedTail,
+                    courier = trimmedCourier,
+                    sourcePkg = "manual",
+                    confidence = 1f,
+                    rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+                    deadline = deadline,
+                    zone = zone
+                )
+            }
+        }.getOrNull() ?: return AddResult.Failed
+        runCatching { WidgetRefresher.refresh(context) }
         return when (result) {
             is PickupDao.UpsertResult.Inserted -> AddResult.Inserted
             is PickupDao.UpsertResult.Updated -> AddResult.Updated
@@ -308,7 +310,8 @@ object PickupRepository {
         val updated = item.copy(
             dedupeKey = dedupeKey(item.code, item.station, item.trackingTail, item.receivedAt)
         )
-        dao(context).update(updated)
+        // updateMergingConflict 在事务内处理与既有记录 dedupeKey 相同的情况，避免唯一键冲突崩溃
+        dao(context).updateMergingConflict(updated)
         WidgetRefresher.refresh(context)
     }
 

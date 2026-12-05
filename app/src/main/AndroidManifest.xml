@@ -9,6 +9,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" tools:node="remove" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" tools:node="remove" />
 
+    <!-- 桌面小组件自定义 action 的签名级权限：系统发送 APPWIDGET_UPDATE 不受限，
+         第三方应用无法伪造 ACTION_MARK_TAKEN / ACTION_REFRESH 篡改取件状态 -->
+    <permission
+        android:name="com.example.pickup.permission.WIDGET_ACTION"
+        android:protectionLevel="signature" />
+
     <application
         android:name=".App"
         android:allowBackup="false"
@@ -73,7 +79,8 @@
 
         <receiver
             android:name=".widget.PickupWidgetProvider"
-            android:exported="true">
+            android:exported="true"
+            android:permission="com.example.pickup.permission.WIDGET_ACTION">
             <intent-filter>
                 <action android:name="android.appwidget.action.APPWIDGET_UPDATE" />
             </intent-filter>

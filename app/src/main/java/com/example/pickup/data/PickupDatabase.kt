@@ -17,6 +17,17 @@ abstract class PickupDatabase : RoomDatabase() {
         private var instance: PickupDatabase? = null
 
         /**
+         * v1 → v2：新增 deadline 列（取件截止时间毫秒）。
+         * v2 发布时使用了 fallbackToDestructiveMigration，未提供显式迁移；
+         * 已禁用 destructive 后必须补上，否则仍停留在 v1 的老用户升级时会抛 IllegalStateException。
+         */
+        private val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN deadline INTEGER")
+            }
+        }
+
+        /**
          * v2 → v3：移除死字段 address（全链路从未写入，无数据丢失风险）。
          * SQLite 在 Android 12 以下不支持 ALTER TABLE DROP COLUMN，
          * 因此用 "建不带 address 的新表 → 数据复制 → 删旧表 → 重命名" 的方式。
@@ -86,7 +97,7 @@ abstract class PickupDatabase : RoomDatabase() {
                     PickupDatabase::class.java,
                     "pickup.db"
                 )
-                    .addMigrations(MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
                     // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
                     .build().also { instance = it }

@@ -8,7 +8,6 @@ import com.example.pickup.data.PickupRepository
 import com.example.pickup.data.WidgetConfig
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class PickupWidgetProvider : AppWidgetProvider() {
@@ -19,8 +18,6 @@ class PickupWidgetProvider : AppWidgetProvider() {
         const val EXTRA_ITEM_ID = "extra_item_id"
         const val EXTRA_APPWIDGET_ID = "extra_appwidget_id"
     }
-
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         appWidgetIds.forEach { id -> WidgetRefresher.render(context, manager, id) }
@@ -41,8 +38,9 @@ class PickupWidgetProvider : AppWidgetProvider() {
             ACTION_MARK_TAKEN -> {
                 val itemId = intent.getLongExtra(EXTRA_ITEM_ID, -1L)
                 if (itemId > 0) {
+                    // 每次都用局部作用域，任务结束即回收，避免静态/实例级 scope 长期持有不取消
                     val pending = goAsync()
-                    scope.launch {
+                    CoroutineScope(Dispatchers.IO).launch {
                         try {
                             PickupRepository.markTaken(context.applicationContext, itemId)
                         } finally {

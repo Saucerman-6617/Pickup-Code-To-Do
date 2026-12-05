@@ -8,14 +8,10 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
-import android.service.notification.StatusBarNotification
-import android.util.LruCache
 import androidx.core.app.NotificationManagerCompat
 import com.example.pickup.data.AppSettings
 
 object ListenerHealth {
-
-    private val seen = LruCache<String, Long>(256)
 
     /** 自启动检测结果：UNKNOWN 表示无法确定（多数 ROM 没有公开 API） */
     enum class AutoStart { ENABLED, DISABLED, UNKNOWN }
@@ -127,16 +123,6 @@ object ListenerHealth {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
             )
         }
-    }
-
-    /** 同一通知重复投递去重（sbn.key + postTime） */
-    fun alreadySeen(sbn: StatusBarNotification): Boolean {
-        val key = "${sbn.key}|${sbn.postTime}"
-        synchronized(seen) {
-            if (seen.get(key) != null) return true
-            seen.put(key, System.currentTimeMillis())
-        }
-        return false
     }
 
     fun markConnected(context: Context) {

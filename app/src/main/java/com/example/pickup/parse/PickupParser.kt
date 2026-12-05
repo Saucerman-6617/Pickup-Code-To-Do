@@ -226,8 +226,16 @@ object PickupParser {
 
         val trackingVals = extractTracking(s)
         val candidates = extractCandidates(candidateSource, userRules, trackingVals)
-        val effectiveCandidates = candidates.ifEmpty { extractCandidates(s, userRules, trackingVals) }
+        val usedMergedForCodes = candidates.isEmpty()
+        val effectiveCandidates = if (usedMergedForCodes) extractCandidates(s, userRules, trackingVals) else candidates
         if (effectiveCandidates.isEmpty()) return emptyList()
+
+        // 候选码位置修正：候选来自 bodyText 时，c.start 是正文内偏移；
+        // 后续窗口截取用的是合并文本 s（= 标题 + 空格 + 正文），需整体后移标题前缀长度。
+        // 若候选已回退到 s 提取（usedMergedForCodes），或没有正文，则偏移为 0。
+        val codeStartShift = if (hasBody && !usedMergedForCodes) {
+            s.indexOf(bodyText).coerceAtLeast(0)
+        } else 0
 
         // 明细字段优先从正文提取，避免标题模板语参与驿站/截止时间识别；
         // 正文缺失或提不出结果时再回退到合并文本。
@@ -238,6 +246,7 @@ object PickupParser {
         val globalDeadline = extractDeadlineFromRules(s, userRules)?.let {
             DeadlineParser.parseHint(it, t.postTime, zone)
         } ?: DeadlineParser.parse(detail, t.postTime, zone)
+            ?: if (hasBody) DeadlineParser.parse(s, t.postTime, zone) else null
         val globalDeadlineMillis = globalDeadline?.third
 
         val stationFromText = findStation(detail) ?: if (hasBody) findStation(s) else null
@@ -252,8 +261,9 @@ object PickupParser {
 
         return effectiveCandidates.map { c ->
             // **多码场景独立字段**：deadline 与 tail 从码位置窗口优先提取，避免多个码共享第一个 tail / deadline
-            val windowBefore = maxOf(0, c.start - 200)
-            val windowAfter = minOf(s.length, c.start + 400)
+            val codeStart = c.start + codeStartShift
+            val windowBefore = maxOf(0, codeStart - 200)
+            val windowAfter = minOf(s.length, codeStart + 400)
             val codeWindow = s.substring(windowBefore, windowAfter)
 
             // deadline：码附近窗口优先；无则回退到全局 deadline
@@ -263,12 +273,12 @@ object PickupParser {
             val effectiveDeadline = perCodeDeadline ?: globalDeadline
 
             // tail：从码前 150 字里找，取最近出现的
-            val beforeTailWindow = s.substring(windowBefore, maxOf(windowBefore, c.start))
+            val beforeTailWindow = s.substring(windowBefore, maxOf(windowBefore, codeStart))
             val tail = extractTail(beforeTailWindow) ?: extractTail(detail)
                 ?: if (hasBody) extractTail(s) else null
 
             // courier：改进 extractCourier 从码前窗口取最近出现
-            val courier = extractCourier(s, c.start)
+            val courier = extractCourier(s, codeStart)
             var score = c.base
             if (station != UNKNOWN_STATION) score += 0.05f
             if (tail != null) score += 0.05f

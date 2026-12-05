@@ -126,34 +126,48 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
             context.toast("请填写取件码与驿站名称")
             return@saveAll
         }
-        var saved = 0
+        var inserted = 0
+        var updated = 0
         var duplicate = 0
         var failed = 0
         for (f in valid) {
-            when (PickupRepository.addManual(
-                context.applicationContext,
-                f.code,
-                f.station,
-                f.cabinet,
-                f.tail,
-                f.courier,
-                deadline = f.deadlineMillis
-            )) {
-                PickupRepository.AddResult.Inserted,
-                PickupRepository.AddResult.Updated -> saved++
+            // 单条隔离：某条保存异常不影响后续条目
+            val result = runCatching {
+                PickupRepository.addManual(
+                    context.applicationContext,
+                    f.code,
+                    f.station,
+                    f.cabinet,
+                    f.tail,
+                    f.courier,
+                    deadline = f.deadlineMillis
+                )
+            }.getOrDefault(PickupRepository.AddResult.Failed)
+            when (result) {
+                PickupRepository.AddResult.Inserted -> inserted++
+                PickupRepository.AddResult.Updated -> updated++
                 PickupRepository.AddResult.Duplicate -> duplicate++
                 PickupRepository.AddResult.Failed -> failed++
             }
         }
-        if (saved == valid.size) {
-            context.toast("已保存 $saved 条")
+        // v1.1.11：区分新增 vs 更新，成功提示语按实际结果展示
+        val parts = buildList {
+            if (inserted > 0) add("已保存 $inserted 条")
+            if (updated > 0) add("已更新 $updated 条")
+            if (duplicate > 0) add("$duplicate 条已存在")
+            if (failed > 0) add("$failed 条保存失败")
+        }
+        if (failed == 0 && duplicate == 0) {
+            // 全部成功：区分"已保存"还是"已更新"
+            if (updated > 0 && inserted == 0) {
+                context.toast("已更新 $updated 条")
+            } else if (inserted > 0 && updated == 0) {
+                context.toast("已保存 $inserted 条")
+            } else {
+                context.toast(parts.joinToString("，"))
+            }
             onFinish()
         } else {
-            val parts = buildList {
-                if (saved > 0) add("成功 $saved 条")
-                if (duplicate > 0) add("$duplicate 条已存在")
-                if (failed > 0) add("$failed 条保存失败")
-            }
             context.toast(parts.joinToString("，").ifEmpty { "保存失败" })
         }
     }

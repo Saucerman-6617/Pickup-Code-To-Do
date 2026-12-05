@@ -13,7 +13,7 @@ private val Context.userRuleDataStore by preferencesDataStore(name = "user_rules
 /**
  * 用户自定义规则：DataStore 本地保存。
  *
- * 编码格式：name \u001F pattern \u001F codeGroup \u001F stationGroup \u001F deadlineRegex \u001F deadlineGroup
+ * 编码格式：name \u001F pattern \u001F codeGroup \u001F stationGroup \u001F deadlineRegex \u001F deadlineGroup \u001F id
  * 规则之间用 \u001E 分隔。字段内出现的 \u001F/\u001E/\u005C 会被转义（\\f/\\r/\\b）。
  */
 class UserRuleStore(context: Context) {
@@ -74,7 +74,8 @@ class UserRuleStore(context: Context) {
                 rule.codeGroup.toString(),
                 rule.stationGroup?.toString().orEmpty(),
                 escape(rule.deadlineRegex.orEmpty()),
-                rule.deadlineGroup?.toString().orEmpty()
+                rule.deadlineGroup?.toString().orEmpty(),
+                escape(rule.id)
             ).joinToString(FSEP.toString())
         }
 
@@ -89,8 +90,10 @@ class UserRuleStore(context: Context) {
                 val stationGroup = parts[3].toIntOrNull()
                 val deadlineRegex = if (parts.size > 4 && parts[4].isNotBlank()) unescape(parts[4]) else null
                 val deadlineGroup = if (parts.size > 5 && parts[5].isNotBlank()) parts[5].toIntOrNull() else null
+                // 持久化 id 优先（同名规则也能区分）；老数据无 id 字段，回退按名称生成保持兼容
+                val id = if (parts.size > 6 && parts[6].isNotBlank()) unescape(parts[6]) else "U-$name"
                 UserRule(
-                    id = "U-$name",  // 用名称做 id，重启后稳定；同名规则只保留一条
+                    id = id,
                     name = name,
                     pattern = pattern,
                     codeGroup = codeGroup,
