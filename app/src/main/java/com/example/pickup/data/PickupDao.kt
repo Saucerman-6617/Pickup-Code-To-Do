@@ -186,4 +186,8 @@ interface PickupDao {
 
     @Query("DELETE FROM pickup_items")
     suspend fun clearAll()
+
+    /** 全部取件记录条数（含待取、已取、已归档），用于清空前提示影响范围 */
+    @Query("SELECT COUNT(*) FROM pickup_items")
+    suspend fun countAll(): Int
 }

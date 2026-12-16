@@ -4,18 +4,22 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -28,6 +32,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -36,6 +43,11 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Snackbar
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.SwipeToDismissBox
 import androidx.compose.material3.SwipeToDismissBoxValue
@@ -60,6 +72,8 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -77,6 +91,8 @@ import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
 import com.example.pickup.util.TimeText
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -117,39 +133,96 @@ private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
 
 /**
- * 列表小字行：尾号/快递/柜号 · 截止时间 · 添加时间。
- * deadline 已逾期时，"已逾期" 三个字用红色加粗高亮。
- *
- * 返回 AnnotatedString 而非 String，调用方可直接喂给 Text() 组件。
+ * 列表辅助信息：尾号/快递/柜号。
+ * 相对时间与截止徽章各自固定在行右侧，不再混排，保证每张卡结构一致。
  */
-private fun PickupItem.detailLine(): androidx.compose.ui.text.AnnotatedString {
+private fun PickupItem.detailInfo(): String {
     val head = buildList {
         trackingTail?.let { add("尾号 $it") }
         courier?.let { add(it) }
         cabinet?.let { if (!station.contains(it)) add(it) }
     }
-    val deadline = com.example.pickup.util.TimeText.deadline(deadline)
-    val relative = com.example.pickup.util.TimeText.relative(receivedAt)
-    val parts = buildList<String> {
-        if (head.isNotEmpty()) add(head.joinToString(" · "))
-        deadline?.let { add(it.fullText) }
-        add(relative)
+    return head.joinToString(" · ")
+}
+
+/** 待取排序权重：已逾期 0，24 小时内截止 1，其余 2 */
+private fun deadlineUrgencyRank(item: PickupItem, now: Long = System.currentTimeMillis()): Int {
+    val deadline = item.deadline ?: return 2
+    return when {
+        deadline <= now -> 0
+        deadline <= now + 24 * 60 * 60 * 1000L -> 1
+        else -> 2
     }
-    val full = parts.joinToString(" · ")
-    if (deadline == null || !deadline.isOverdue) {
-        return androidx.compose.ui.text.AnnotatedString(full)
+}
+
+/** 列表分节：标题 + 该节条目 */
+private data class ItemSection(val title: String, val items: List<PickupItem>)
+
+/** 按接收时间分「今天 / 昨天 / 更早」三组，组内保持传入顺序 */
+private fun groupByDate(items: List<PickupItem>, now: Long = System.currentTimeMillis()): List<ItemSection> {
+    if (items.isEmpty()) return emptyList()
+    val zone = ZoneId.systemDefault()
+    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+    val labels = listOf("今天", "昨天", "更早")
+    val buckets = List(3) { mutableListOf<PickupItem>() }
+    items.forEach { item ->
+        val date = Instant.ofEpochMilli(item.receivedAt).atZone(zone).toLocalDate()
+        val index = when (date) {
+            today -> 0
+            today.minusDays(1) -> 1
+            else -> 2
+        }
+        buckets[index].add(item)
     }
-    val idx = full.indexOf(deadline.label)
-    if (idx < 0) return androidx.compose.ui.text.AnnotatedString(full)
-    return androidx.compose.ui.text.buildAnnotatedString {
-        append(full)
-        addStyle(
-            androidx.compose.ui.text.SpanStyle(
-                color = androidx.compose.ui.graphics.Color(0xFFE53935.toInt()),
-                fontWeight = androidx.compose.ui.text.font.FontWeight.Medium
-            ),
-            idx,
-            idx + deadline.label.length
+    return buckets.mapIndexedNotNull { index, list ->
+        if (list.isEmpty()) null else ItemSection(labels[index], list)
+    }
+}
+
+/** 待取列表分节：已逾期单独置顶，其余按日期分组（组内临期优先） */
+private fun pendingSections(items: List<PickupItem>, now: Long = System.currentTimeMillis()): List<ItemSection> {
+    val (overdue, rest) = items.partition { it.deadline != null && it.deadline <= now }
+    val result = mutableListOf<ItemSection>()
+    if (overdue.isNotEmpty()) {
+        result += ItemSection("已逾期", overdue.sortedBy { it.deadline })
+    }
+    val sortedRest = rest.sortedWith(
+        compareBy<PickupItem> { deadlineUrgencyRank(it, now) }.thenByDescending { it.receivedAt }
+    )
+    result += groupByDate(sortedRest, now)
+    return result
+}
+
+/** 分节标题：仅在存在多个分节时展示，避免单节列表出现多余标题 */
+@Composable
+private fun SectionHeader(title: String) {
+    Text(
+        text = title,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.Medium,
+        color = pickupColors().inkTertiary,
+        modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp)
+    )
+}
+
+/** 截止时间徽章：已逾期红色，未逾期橙色；未设截止时不显示 */
+@Composable
+private fun DeadlineBadge(deadline: Long?) {
+    val display = TimeText.deadline(deadline) ?: return
+    val bg = if (display.isOverdue) {
+        MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
+    } else {
+        pickupColors().orangeSoft
+    }
+    val fg = if (display.isOverdue) MaterialTheme.colorScheme.error else pickupColors().brandOrange
+    Surface(shape = RoundedCornerShape(50), color = bg) {
+        Text(
+            text = display.fullText,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Medium,
+            color = fg,
+            maxLines = 1,
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }
@@ -166,7 +239,9 @@ private fun MainScreen() {
     var menuItemId by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf<PickupItem?>(null) }
     var confirming by remember { mutableStateOf<PickupItem?>(null) }
+    var deleting by remember { mutableStateOf<PickupItem?>(null) }
     var refreshing by remember { mutableStateOf(false) }
+    val snackbarHostState = remember { SnackbarHostState() }
 
     // 三项权限联合跟踪，每次 ON_RESUME 重新检测
     var refreshTick by remember { mutableLongStateOf(0L) }
@@ -183,6 +258,7 @@ private fun MainScreen() {
     val everBound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
 
     val pending = items.filter { it.status == PickupItem.STATUS_PENDING }
+    val pendingGroups = pendingSections(pending)
     val uncertain = items.filter { it.status == PickupItem.STATUS_UNCERTAIN }
     val taken = items.filter { it.status == PickupItem.STATUS_TAKEN }
     val archived = items.filter { it.status == PickupItem.STATUS_ARCHIVED }
@@ -200,6 +276,28 @@ private fun MainScreen() {
     val uncertainBg = colors.uncertainBg
     val orangeSoft = colors.orangeSoft
 
+    /** 执行状态操作，完成后展示可撤销 Snackbar，撤销时按操作前快照精确还原 */
+    fun performOp(item: PickupItem, op: ItemOp) {
+        menuItemId = null
+        scope.launch {
+            when (op) {
+                ItemOp.MARK_TAKEN -> PickupRepository.markTaken(context, item.id)
+                ItemOp.ARCHIVE -> PickupRepository.archive(context, item.id)
+                ItemOp.RESTORE_PENDING -> PickupRepository.markPending(context, item.id)
+            }
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = op.message,
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                PickupRepository.restoreSnapshot(context, item)
+            }
+        }
+    }
+
+    Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -305,44 +403,34 @@ private fun MainScreen() {
                         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        items(pending, key = { it.id }) { item ->
-                            SwipeablePendingCard(
-                                onArchive = {
-                                    menuItemId = null
-                                    scope.launch {
-                                        PickupRepository.archive(context, item.id)
-                                        context.toast("已归档")
-                                    }
+                        val showPendingHeaders = pendingGroups.size > 1
+                        pendingGroups.forEach { section ->
+                            if (showPendingHeaders) {
+                                item(key = "pending-${section.title}") { SectionHeader(section.title) }
+                            }
+                            items(section.items, key = { it.id }) { item ->
+                                SwipeableItemCard(
+                                    startAction = SwipeAction.NONE,
+                                    endAction = SwipeAction.MARK_TAKEN,
+                                    onAction = { action -> action.op?.let { performOp(item, it) } }
+                                ) {
+                                    PickupCard(
+                                        item = item,
+                                        menuExpanded = menuItemId == item.id,
+                                        onMenuOpen = { menuItemId = item.id },
+                                        onMenuDismiss = { menuItemId = null },
+                                        onMarkTaken = { performOp(item, ItemOp.MARK_TAKEN) },
+                                        onArchive = { performOp(item, ItemOp.ARCHIVE) },
+                                        onEdit = {
+                                            menuItemId = null
+                                            editing = item
+                                        },
+                                        onDelete = {
+                                            menuItemId = null
+                                            deleting = item
+                                        }
+                                    )
                                 }
-                            ) {
-                            PickupCard(
-                                item = item,
-                                menuExpanded = menuItemId == item.id,
-                                onMenuOpen = { menuItemId = item.id },
-                                onMenuDismiss = { menuItemId = null },
-                                onMarkTaken = {
-                                    menuItemId = null
-                                    scope.launch { PickupRepository.markTaken(context, item.id) }
-                                },
-                                onArchive = {
-                                    menuItemId = null
-                                    scope.launch {
-                                        PickupRepository.archive(context, item.id)
-                                        context.toast("已归档")
-                                    }
-                                },
-                                onEdit = {
-                                    menuItemId = null
-                                    editing = item
-                                },
-                                onDelete = {
-                                    menuItemId = null
-                                    scope.launch {
-                                        PickupRepository.delete(context, item.id)
-                                        context.toast("已删除")
-                                    }
-                                }
-                            )
                             }
                         }
                         if (uncertain.isNotEmpty()) {
@@ -361,17 +449,18 @@ private fun MainScreen() {
                 HistoryList(
                     items = taken,
                     emptyText = "还没有已取的包裹",
-                    trailingText = "已取",
-                    onMenuAction = { item, action ->
+                    primaryLabel = "归档",
+                    onPrimary = { item -> performOp(item, ItemOp.ARCHIVE) },
+                    startSwipe = SwipeAction.RESTORE_PENDING,
+                    endSwipe = SwipeAction.ARCHIVE,
+                    onOp = { item, op -> performOp(item, op) },
+                    onEdit = { item ->
                         menuItemId = null
-                        scope.launch {
-                            when (action) {
-                                MenuAction.RESTORE -> PickupRepository.markPending(context, item.id)
-                                MenuAction.ARCHIVE -> PickupRepository.archive(context, item.id)
-                                MenuAction.EDIT -> editing = item
-                                MenuAction.DELETE -> PickupRepository.delete(context, item.id)
-                            }
-                        }
+                        editing = item
+                    },
+                    onDelete = { item ->
+                        menuItemId = null
+                        deleting = item
                     },
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
@@ -383,16 +472,18 @@ private fun MainScreen() {
                 HistoryList(
                     items = archived,
                     emptyText = "归档中没有条目",
-                    trailingText = "归档",
-                    onMenuAction = { item, action ->
+                    primaryLabel = null,
+                    onPrimary = null,
+                    startSwipe = SwipeAction.RESTORE_PENDING,
+                    endSwipe = SwipeAction.NONE,
+                    onOp = { item, op -> performOp(item, op) },
+                    onEdit = { item ->
                         menuItemId = null
-                        scope.launch {
-                            when (action) {
-                                MenuAction.RESTORE -> PickupRepository.markPending(context, item.id)
-                                MenuAction.DELETE -> PickupRepository.delete(context, item.id)
-                                else -> Unit
-                            }
-                        }
+                        editing = item
+                    },
+                    onDelete = { item ->
+                        menuItemId = null
+                        deleting = item
                     },
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
@@ -401,6 +492,23 @@ private fun MainScreen() {
             }
             }
         }
+    }
+
+    SnackbarHost(
+        hostState = snackbarHostState,
+        modifier = Modifier
+            .align(Alignment.BottomCenter)
+            .navigationBarsPadding()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) { data ->
+        Snackbar(
+            snackbarData = data,
+            shape = RoundedCornerShape(14.dp),
+            containerColor = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            actionColor = MaterialTheme.colorScheme.inversePrimary
+        )
+    }
     }
 
     editing?.let { item ->
@@ -438,6 +546,30 @@ private fun MainScreen() {
             }
         )
     }
+
+    deleting?.let { item ->
+        UiDialog(onDismiss = { deleting = null }) {
+            Text("删除取件码", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "确定删除取件码「${item.code}」吗？删除后不可恢复。",
+                fontSize = 14.sp,
+                color = inkTertiary,
+                lineHeight = 21.sp
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deleting = null })
+                PrimaryButton("删除", modifier = Modifier.weight(1f), onClick = {
+                    deleting = null
+                    scope.launch {
+                        PickupRepository.delete(context, item.id)
+                        context.toast("已删除")
+                    }
+                })
+            }
+        }
+    }
 }
 
 @Composable
@@ -451,12 +583,13 @@ private fun TabBar(
     val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
     Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
-        val labels = listOf(
-            if (pendingCount > 0) "待取 $pendingCount" else "待取",
-            if (takenCount > 0) "已取 $takenCount" else "已取",
-            "归档"
+        val tabs = listOf(
+            "待取" to pendingCount,
+            "已取" to takenCount,
+            "归档" to archivedCount
         )
-        labels.forEachIndexed { index, label ->
+        tabs.forEachIndexed { index, (label, count) ->
+            val isSelected = selected == index
             Column(
                 modifier = Modifier
                     .weight(1f)
@@ -465,61 +598,142 @@ private fun TabBar(
                     .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text(
-                    text = label,
-                    fontSize = 15.sp,
-                    fontWeight = if (selected == index) FontWeight.SemiBold else FontWeight.Normal,
-                    color = if (selected == index) ink else MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = label,
+                        fontSize = 15.sp,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isSelected) ink else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (count > 0) {
+                        Spacer(Modifier.width(5.dp))
+                        // 数量用浅胶囊承载，避免与标题文字混在一起
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (isSelected) {
+                                brandBlue.copy(alpha = 0.12f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceContainerHighest
+                            }
+                        ) {
+                            Text(
+                                text = count.toString(),
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = if (isSelected) brandBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                            )
+                        }
+                    }
+                }
                 Spacer(Modifier.height(6.dp))
                 Box(
                     modifier = Modifier
                         .width(22.dp)
                         .height(3.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(if (selected == index) brandBlue else Color.Transparent)
+                        .background(if (isSelected) brandBlue else Color.Transparent)
                 )
             }
         }
     }
 }
 
+private enum class ItemOp(val message: String) {
+    MARK_TAKEN("已标记为已取"),
+    ARCHIVE("已归档"),
+    RESTORE_PENDING("已恢复待取")
+}
+
+private enum class SwipeAction(val label: String, val iconRes: Int, val op: ItemOp?) {
+    NONE("", 0, null),
+    MARK_TAKEN("已取", R.drawable.ic_check, ItemOp.MARK_TAKEN),
+    ARCHIVE("归档", R.drawable.ic_archive, ItemOp.ARCHIVE),
+    RESTORE_PENDING("恢复待取", R.drawable.ic_refresh, ItemOp.RESTORE_PENDING)
+}
+
+/**
+ * 统一滑动容器：左滑 = 推进（已取/归档），右滑 = 回退（恢复待取）。
+ * 滑动后不改变状态，交回调用方执行并弹出可撤销提示。
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeablePendingCard(
-    onArchive: () -> Unit,
+private fun SwipeableItemCard(
+    startAction: SwipeAction,
+    endAction: SwipeAction,
+    onAction: (SwipeAction) -> Unit,
     content: @Composable () -> Unit
 ) {
     val state = rememberSwipeToDismissBoxState(
         confirmValueChange = { value ->
-            if (value == SwipeToDismissBoxValue.EndToStart) {
-                onArchive()
+            val action = when (value) {
+                SwipeToDismissBoxValue.StartToEnd -> startAction
+                SwipeToDismissBoxValue.EndToStart -> endAction
+                else -> SwipeAction.NONE
+            }
+            if (action != SwipeAction.NONE) {
+                onAction(action)
             }
             false
         }
     )
+    val activeBgAction = if (startAction != SwipeAction.NONE) startAction else endAction
+    val swipeBg = when (activeBgAction) {
+        SwipeAction.MARK_TAKEN -> MaterialTheme.colorScheme.primaryContainer
+        else -> MaterialTheme.colorScheme.surfaceContainerHighest
+    }
     SwipeToDismissBox(
         state = state,
-        enableDismissFromStartToEnd = false,
+        enableDismissFromStartToEnd = startAction != SwipeAction.NONE,
+        enableDismissFromEndToStart = endAction != SwipeAction.NONE,
         backgroundContent = {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentAlignment = Alignment.CenterEnd
+                    .background(swipeBg)
             ) {
-                Text(
-                    "归档",
-                    color = MaterialTheme.colorScheme.primary,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    modifier = Modifier.padding(end = 22.dp)
-                )
+                if (startAction != SwipeAction.NONE) {
+                    Box(Modifier.align(Alignment.CenterStart).padding(start = 22.dp)) {
+                        SwipeActionHint(startAction, iconFirst = true)
+                    }
+                }
+                if (endAction != SwipeAction.NONE) {
+                    Box(Modifier.align(Alignment.CenterEnd).padding(end = 22.dp)) {
+                        SwipeActionHint(endAction, iconFirst = false)
+                    }
+                }
             }
         }
     ) {
         content()
+    }
+}
+
+@Composable
+private fun SwipeActionHint(action: SwipeAction, iconFirst: Boolean) {
+    val tint = MaterialTheme.colorScheme.primary
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        if (iconFirst) {
+            Icon(
+                painter = painterResource(action.iconRes),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Text(action.label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        } else {
+            Text(action.label, color = tint, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Icon(
+                painter = painterResource(action.iconRes),
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+        }
     }
 }
 
@@ -535,72 +749,159 @@ private fun PickupCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
-    val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val cardBg = MaterialTheme.colorScheme.surface
     val inkTertiary = pickupColors().inkTertiary
+    val overdue = item.deadline != null && item.deadline <= System.currentTimeMillis()
+    val info = item.detailInfo()
+    val timeLabel = TimeText.compact(item.receivedAt)
     Box {
         Surface(
             shape = RoundedCornerShape(20.dp),
             color = cardBg,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             modifier = Modifier
                 .fillMaxWidth()
-                .combinedClickable(onClick = onMarkTaken, onLongClick = onMenuOpen)
+                .combinedClickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = {},
+                    onLongClick = onMenuOpen
+                )
         ) {
             Row(
-                modifier = Modifier.padding(horizontal = 18.dp, vertical = 16.dp),
-                verticalAlignment = Alignment.CenterVertically
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        text = item.code,
-                        fontSize = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = brandBlue,
-                        letterSpacing = 0.3.sp
+                if (overdue) {
+                    Box(
+                        modifier = Modifier
+                            .width(3.dp)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.error)
                     )
-                    Spacer(Modifier.height(5.dp))
-                    Text(item.station, fontSize = 14.sp, color = ink)
-                    item.detailLine().takeIf { it.isNotBlank() }?.let { detail ->
-                        Spacer(Modifier.height(4.dp))
+                }
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(start = if (overdue) 14.dp else 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = detail,
-                            fontSize = 12.sp,
-                            color = inkTertiary
+                            text = item.code,
+                            fontSize = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = brandBlue,
+                            letterSpacing = 0.3.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
                         )
+                        Spacer(Modifier.width(6.dp))
+                        Surface(
+                            onClick = onMarkTaken,
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.primaryContainer,
+                            modifier = Modifier.height(32.dp)
+                        ) {
+                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                                Text("已取", fontSize = 14.sp, color = brandBlue, fontWeight = FontWeight.Medium)
+                            }
+                        }
+                        Box {
+                            IconButton(onClick = onMenuOpen, modifier = Modifier.size(40.dp)) {
+                                Icon(
+                                    Icons.Filled.MoreVert,
+                                    contentDescription = "更多操作",
+                                    tint = inkTertiary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            ItemMenu(
+                                expanded = menuExpanded,
+                                onDismiss = onMenuDismiss,
+                                showRestore = false,
+                                showArchive = true,
+                                onRestore = {},
+                                onArchive = onArchive,
+                                onEdit = onEdit,
+                                onDelete = onDelete
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(3.dp))
+                    Column(Modifier.padding(end = 12.dp)) {
+                        // 第二行：驿站名；无辅助信息时时间并入本行右侧，避免出现只剩时间的空行
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                item.station,
+                                fontSize = 13.sp,
+                                color = inkSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (info.isBlank()) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = timeLabel,
+                                    fontSize = 12.sp,
+                                    color = inkTertiary,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                        if (info.isNotBlank() || item.deadline != null) {
+                            Spacer(Modifier.height(4.dp))
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (info.isNotBlank()) {
+                                    Text(
+                                        text = info,
+                                        fontSize = 12.sp,
+                                        color = inkTertiary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(Modifier.weight(1f))
+                                }
+                                if (item.deadline != null) {
+                                    Spacer(Modifier.width(8.dp))
+                                    DeadlineBadge(item.deadline)
+                                }
+                                if (info.isNotBlank()) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = timeLabel,
+                                        fontSize = 12.sp,
+                                        color = inkTertiary,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
-                Text(
-                    text = "已取 ›",
-                    fontSize = 14.sp,
-                    color = brandBlue,
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable { onMarkTaken() }
-                        .padding(horizontal = 6.dp, vertical = 8.dp)
-                )
             }
         }
-        ItemMenu(
-            expanded = menuExpanded,
-            onDismiss = onMenuDismiss,
-            showTaken = true,
-            onMarkTaken = onMarkTaken,
-            onArchive = onArchive,
-            onEdit = onEdit,
-            onDelete = onDelete
-        )
     }
 }
 
-private enum class MenuAction { RESTORE, ARCHIVE, EDIT, DELETE }
-
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HistoryList(
     items: List<PickupItem>,
     emptyText: String,
-    trailingText: String,
-    onMenuAction: (PickupItem, MenuAction) -> Unit,
+    primaryLabel: String?,
+    onPrimary: ((PickupItem) -> Unit)?,
+    startSwipe: SwipeAction,
+    endSwipe: SwipeAction,
+    onOp: (PickupItem, ItemOp) -> Unit,
+    onEdit: (PickupItem) -> Unit,
+    onDelete: (PickupItem) -> Unit,
     menuItemId: Long?,
     onMenuOpen: (Long) -> Unit,
     onMenuDismiss: () -> Unit
@@ -608,83 +909,254 @@ private fun HistoryList(
     val inkTertiary = pickupColors().inkTertiary
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val cardBg = MaterialTheme.colorScheme.surface
-    val lineGray = MaterialTheme.colorScheme.outline
+    val brandBlue = MaterialTheme.colorScheme.primary
     if (items.isEmpty()) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Text(emptyText, fontSize = 14.sp, color = inkTertiary)
         }
         return
     }
+    val sections = groupByDate(items)
+    val showHeaders = sections.size > 1
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        items(items, key = { it.id }) { item ->
-            Box {
-                Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = cardBg,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onMenuOpen(item.id) }
+        sections.forEach { section ->
+            if (showHeaders) {
+                item(key = "history-${section.title}") { SectionHeader(section.title) }
+            }
+            items(section.items, key = { it.id }) { item ->
+                SwipeableItemCard(
+                    startAction = startSwipe,
+                    endAction = endSwipe,
+                    onAction = { action -> action.op?.let { onOp(item, it) } }
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 18.dp, vertical = 15.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                item.code,
-                                fontSize = 20.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = inkSecondary
-                            )
-                            Spacer(Modifier.height(3.dp))
-                            Text(item.station, fontSize = 13.sp, color = inkSecondary)
-                            item.detailLine().takeIf { it.isNotBlank() }?.let { detail ->
-                                Spacer(Modifier.height(3.dp))
-                                Text(detail, fontSize = 11.sp, color = inkTertiary)
+                    Box {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = cardBg,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .combinedClickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = {},
+                                    onLongClick = { onMenuOpen(item.id) }
+                                )
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        item.code,
+                                        fontSize = 20.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = inkSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    if (primaryLabel != null && onPrimary != null) {
+                                        Surface(
+                                            onClick = { onPrimary(item) },
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.primaryContainer,
+                                            modifier = Modifier.height(32.dp)
+                                        ) {
+                                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                                                Text(primaryLabel, fontSize = 14.sp, color = brandBlue, fontWeight = FontWeight.Medium)
+                                            }
+                                        }
+                                    }
+                                    Box {
+                                        IconButton(onClick = { onMenuOpen(item.id) }, modifier = Modifier.size(40.dp)) {
+                                            Icon(
+                                                Icons.Filled.MoreVert,
+                                                contentDescription = "更多操作",
+                                                tint = inkTertiary,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        ItemMenu(
+                                            expanded = menuItemId == item.id,
+                                            onDismiss = onMenuDismiss,
+                                            showRestore = true,
+                                            showArchive = false,
+                                            onRestore = { onOp(item, ItemOp.RESTORE_PENDING) },
+                                            onArchive = {},
+                                            onEdit = { onEdit(item) },
+                                            onDelete = { onDelete(item) }
+                                        )
+                                    }
+                                }
+                                Spacer(Modifier.height(2.dp))
+                                val info = item.detailInfo()
+                                val timeLabel = TimeText.compact(item.receivedAt)
+                                Column(Modifier.padding(end = 12.dp)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            item.station,
+                                            fontSize = 13.sp,
+                                            color = inkSecondary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (info.isBlank()) {
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
+                                        }
+                                    }
+                                    if (info.isNotBlank() || item.deadline != null) {
+                                        Spacer(Modifier.height(4.dp))
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (info.isNotBlank()) {
+                                                Text(
+                                                    text = info,
+                                                    fontSize = 11.sp,
+                                                    color = inkTertiary,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                            } else {
+                                                Spacer(Modifier.weight(1f))
+                                            }
+                                            if (item.deadline != null) {
+                                                Spacer(Modifier.width(8.dp))
+                                                DeadlineBadge(item.deadline)
+                                            }
+                                            if (info.isNotBlank()) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-                        Text(trailingText, fontSize = 12.sp, color = inkTertiary)
                     }
                 }
-                ItemMenu(
-                    expanded = menuItemId == item.id,
-                    onDismiss = onMenuDismiss,
-                    showTaken = false,
-                    onMarkTaken = { onMenuAction(item, MenuAction.RESTORE) },
-                    onArchive = { onMenuAction(item, MenuAction.ARCHIVE) },
-                    onEdit = { onMenuAction(item, MenuAction.EDIT) },
-                    onDelete = { onMenuAction(item, MenuAction.DELETE) }
-                )
             }
         }
     }
 }
 
+/** 下拉菜单固定宽度，右边缘与 40dp 的「⋯」按钮右缘对齐 */
+private val MenuWidth = 172.dp
+private val MenuAnchorWidth = 40.dp
+
 @Composable
 private fun ItemMenu(
     expanded: Boolean,
     onDismiss: () -> Unit,
-    showTaken: Boolean,
-    onMarkTaken: () -> Unit,
+    showRestore: Boolean,
+    showArchive: Boolean,
+    onRestore: () -> Unit,
     onArchive: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val ink = MaterialTheme.colorScheme.onSurface
+    val brandBlue = MaterialTheme.colorScheme.primary
     val dangerRed = MaterialTheme.colorScheme.error
-    DropdownMenu(expanded = expanded, onDismissRequest = onDismiss) {
-        DropdownMenuItem(text = { Text(if (showTaken) "标记已取" else "恢复待取") }, onClick = onMarkTaken)
-        if (showTaken) {
-            DropdownMenuItem(text = { Text("归档") }, onClick = onArchive)
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier.width(MenuWidth),
+        offset = DpOffset(x = MenuAnchorWidth - MenuWidth, y = 2.dp),
+        shape = RoundedCornerShape(16.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
+        shadowElevation = 8.dp
+    ) {
+        if (showRestore) {
+            MenuActionItem(
+                label = "恢复待取",
+                textColor = ink,
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_refresh),
+                        contentDescription = null,
+                        tint = brandBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = onRestore
+            )
         }
-        DropdownMenuItem(text = { Text("编辑") }, onClick = onEdit)
-        DropdownMenuItem(
-            text = { Text("删除", color = dangerRed) },
+        if (showArchive) {
+            MenuActionItem(
+                label = "归档",
+                textColor = ink,
+                icon = {
+                    Icon(
+                        painter = painterResource(R.drawable.ic_archive),
+                        contentDescription = null,
+                        tint = brandBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = onArchive
+            )
+        }
+        MenuActionItem(
+            label = "编辑",
+            textColor = ink,
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Edit,
+                    contentDescription = null,
+                    tint = brandBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = onEdit
+        )
+        HorizontalDivider(
+            color = MaterialTheme.colorScheme.outline,
+            modifier = Modifier.padding(vertical = 4.dp)
+        )
+        MenuActionItem(
+            label = "删除",
+            textColor = dangerRed,
+            icon = {
+                Icon(
+                    imageVector = Icons.Filled.Delete,
+                    contentDescription = null,
+                    tint = dangerRed,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
             onClick = onDelete
         )
     }
+}
+
+@Composable
+private fun MenuActionItem(
+    label: String,
+    textColor: Color,
+    icon: @Composable () -> Unit,
+    onClick: () -> Unit
+) {
+    DropdownMenuItem(
+        text = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) { icon() }
+                Spacer(Modifier.width(10.dp))
+                Text(label, fontSize = 14.sp, color = textColor)
+            }
+        },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 14.dp)
+    )
 }
 
 @Composable

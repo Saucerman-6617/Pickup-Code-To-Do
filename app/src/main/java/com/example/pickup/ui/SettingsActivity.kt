@@ -84,7 +84,10 @@ private fun SettingsScreen(onBack: () -> Unit) {
 
     var showPurgeDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
-    var showClearDialog by remember { mutableStateOf(false) }
+    var showClearItemsDialog by remember { mutableStateOf(false) }
+    var showClearRulesDialog by remember { mutableStateOf(false) }
+    var clearItemCount by remember { mutableIntStateOf(0) }
+    var clearRuleCount by remember { mutableIntStateOf(0) }
     var showPrivacy by remember { mutableStateOf(false) }
     var showLicense by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
@@ -135,9 +138,25 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 )
                 RowDivider()
                 DangerRow(
-                    title = "清空全部本地数据",
+                    title = "清空取件记录",
                     painter = painterResource(R.drawable.ic_clear),
-                    onClick = { showClearDialog = true }
+                    onClick = {
+                        scope.launch {
+                            clearItemCount = PickupRepository.countAll(context)
+                            showClearItemsDialog = true
+                        }
+                    }
+                )
+                RowDivider()
+                DangerRow(
+                    title = "清空自定义解析规则",
+                    painter = painterResource(R.drawable.ic_clear),
+                    onClick = {
+                        scope.launch {
+                            clearRuleCount = UserRuleStore(context).current().size
+                            showClearRulesDialog = true
+                        }
+                    }
                 )
             }
 
@@ -240,25 +259,48 @@ private fun SettingsScreen(onBack: () -> Unit) {
         )
     }
 
-    if (showClearDialog) {
-        UiDialog(onDismiss = { showClearDialog = false }) {
-            Text("清空全部本地数据", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+    if (showClearItemsDialog) {
+        UiDialog(onDismiss = { showClearItemsDialog = false }) {
+            Text("清空取件记录", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(10.dp))
             Text(
-                "将删除全部取件码条目与自定义规则，操作不可撤销。",
+                "将删除全部 $clearItemCount 条取件记录（含待取、已取、已归档），自定义解析规则与设置不受影响，操作不可撤销。",
                 fontSize = 14.sp,
                 color = pickupColors().inkTertiary,
                 lineHeight = 21.sp
             )
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { showClearDialog = false })
-                PrimaryButton("清空", modifier = Modifier.weight(1f), onClick = {
-                    showClearDialog = false
+                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { showClearItemsDialog = false })
+                PrimaryButton("清空记录", modifier = Modifier.weight(1f), onClick = {
+                    showClearItemsDialog = false
                     scope.launch {
                         PickupRepository.clearAll(context)
+                        context.toast("已清空取件记录")
+                    }
+                })
+            }
+        }
+    }
+
+    if (showClearRulesDialog) {
+        UiDialog(onDismiss = { showClearRulesDialog = false }) {
+            Text("清空自定义解析规则", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "将删除全部 $clearRuleCount 条自定义规则，内置规则不受影响，操作不可撤销。",
+                fontSize = 14.sp,
+                color = pickupColors().inkTertiary,
+                lineHeight = 21.sp
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { showClearRulesDialog = false })
+                PrimaryButton("清空规则", modifier = Modifier.weight(1f), onClick = {
+                    showClearRulesDialog = false
+                    scope.launch {
                         UserRuleStore(context).save(emptyList())
-                        context.toast("已清空全部本地数据")
+                        context.toast("已清空自定义解析规则")
                     }
                 })
             }

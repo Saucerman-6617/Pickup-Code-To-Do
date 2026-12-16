@@ -71,6 +71,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
     val store = remember { UserRuleStore(context) }
     val rules by store.rules.collectAsStateWithLifecycle(initialValue = emptyList())
     var editing by remember { mutableStateOf<UserRule?>(null) }
+    var deleting by remember { mutableStateOf<UserRule?>(null) }
     var showAdd by remember { mutableStateOf(false) }
 
     val ink = MaterialTheme.colorScheme.onSurface
@@ -130,9 +131,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
                                 tint = brandBlue,
                                 modifier = Modifier
                                     .size(21.dp)
-                                    .clickable {
-                                        scope.launch { store.save(rules.filterNot { it.id == rule.id }) }
-                                    }
+                                    .clickable { deleting = rule }
                             )
                         }
                         if (index != rules.lastIndex) HorizontalDivider(color = lineGray)
@@ -184,6 +183,27 @@ private fun RuleManageScreen(onBack: () -> Unit) {
                 scope.launch { store.save(rules.map { if (it.id == rule.id) updated else it }) }
             }
         )
+    }
+
+    deleting?.let { rule ->
+        UiDialog(onDismiss = { deleting = null }) {
+            Text("删除规则", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+            Spacer(Modifier.height(10.dp))
+            Text(
+                "确定删除自定义规则「${rule.name}」吗？删除后不可恢复。",
+                fontSize = 14.sp,
+                color = inkTertiary,
+                lineHeight = 21.sp
+            )
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deleting = null })
+                PrimaryButton("删除", modifier = Modifier.weight(1f), onClick = {
+                    deleting = null
+                    scope.launch { store.save(rules.filterNot { it.id == rule.id }) }
+                })
+            }
+        }
     }
 }
 

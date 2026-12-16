@@ -69,7 +69,15 @@ private val PickupLightColorScheme = lightColorScheme(
     surfaceVariant = BlueSoft,
     onSurfaceVariant = InkSecondary,
     outline = LineGray,
-    error = DangerRed
+    error = DangerRed,
+    surfaceContainerLowest = Color(0xFFFFFFFF),
+    surfaceContainerLow = Color(0xFFFAFBFD),
+    surfaceContainer = Color(0xFFFFFFFF),
+    surfaceContainerHigh = Color(0xFFF7F8FA),
+    surfaceContainerHighest = Color(0xFFF0F2F5),
+    inverseSurface = Color(0xFF2C3038),
+    inverseOnSurface = Color(0xFFF3F5F8),
+    inversePrimary = Color(0xFF9CC7FF)
 )
 
 private val PickupDarkColorScheme = darkColorScheme(
@@ -86,7 +94,15 @@ private val PickupDarkColorScheme = darkColorScheme(
     surfaceVariant = DarkBlueSoft,
     onSurfaceVariant = DarkInkSecondary,
     outline = DarkLineGray,
-    error = DangerRed
+    error = DangerRed,
+    surfaceContainerLowest = Color(0xFF14171D),
+    surfaceContainerLow = Color(0xFF1B1F27),
+    surfaceContainer = Color(0xFF1F232B),
+    surfaceContainerHigh = Color(0xFF242933),
+    surfaceContainerHighest = Color(0xFF2A303B),
+    inverseSurface = Color(0xFFE6E9EF),
+    inverseOnSurface = Color(0xFF1F232B),
+    inversePrimary = Color(0xFF0B5FCC)
 )
 
 // ============================================================

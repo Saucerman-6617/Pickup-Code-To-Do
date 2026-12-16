@@ -9,6 +9,7 @@ import java.util.Locale
 object TimeText {
     private val clock: DateTimeFormatter = DateTimeFormatter.ofPattern("HH:mm", Locale.CHINA)
     private val monthDay: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA)
+    private val monthDayOnly: DateTimeFormatter = DateTimeFormatter.ofPattern("MM-dd", Locale.CHINA)
 
     fun relative(at: Long, now: Long = System.currentTimeMillis()): String {
         val zone = ZoneId.systemDefault()
@@ -26,6 +27,23 @@ object TimeText {
 
     fun clock(at: Long): String =
         clock.format(Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault()))
+
+    /**
+     * 列表卡片时间（短格式，保证右对齐时列宽稳定）：
+     * - 今天 → "今天 HH:mm"
+     * - 昨天 → "昨天 HH:mm"
+     * - 更早 → "MM-dd"（不再带时分）
+     */
+    fun compact(at: Long, now: Long = System.currentTimeMillis()): String {
+        val zone = ZoneId.systemDefault()
+        val target = Instant.ofEpochMilli(at).atZone(zone)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        return when (target.toLocalDate()) {
+            today -> "今天 ${clock.format(target)}"
+            today.minusDays(1) -> "昨天 ${clock.format(target)}"
+            else -> monthDayOnly.format(target)
+        }
+    }
 
     /**
      * 取件截止时间展示的结构化结果。

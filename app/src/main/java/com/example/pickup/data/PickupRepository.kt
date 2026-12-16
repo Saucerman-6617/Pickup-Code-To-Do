@@ -290,6 +290,12 @@ object PickupRepository {
         WidgetRefresher.refresh(context)
     }
 
+    /** 撤销状态变更：按变更前的条目快照精确还原状态与时间戳（takenAt/archivedAt） */
+    suspend fun restoreSnapshot(context: Context, item: PickupItem) {
+        dao(context).update(item)
+        WidgetRefresher.refresh(context)
+    }
+
     suspend fun confirmUncertain(context: Context, id: Long) {
         dao(context).setStatus(id, PickupItem.STATUS_PENDING)
         WidgetRefresher.refresh(context)
@@ -324,6 +330,8 @@ object PickupRepository {
         dao(context).clearAll()
         WidgetRefresher.refresh(context)
     }
+
+    suspend fun countAll(context: Context): Int = dao(context).countAll()
 
     /**
      * 每日归档/清理：
