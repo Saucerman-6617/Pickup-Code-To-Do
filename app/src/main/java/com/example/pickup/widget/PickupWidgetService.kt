@@ -69,6 +69,7 @@ class PickupViewsFactory(
             setTextViewText(R.id.item_meta, meta)
             setViewVisibility(R.id.item_meta, if (meta.isBlank()) View.GONE else View.VISIBLE)
             val dot = when {
+                isOverdue(item) -> R.drawable.widget_dot_red
                 item.status == PickupItem.STATUS_UNCERTAIN -> R.drawable.widget_dot_orange
                 item.status == PickupItem.STATUS_TAKEN -> R.drawable.widget_dot_gray
                 else -> R.drawable.widget_dot_blue
@@ -89,8 +90,16 @@ class PickupViewsFactory(
     }
 
     /**
+     * 是否逾期：已设截止时间、已过期，且尚未取件（已取条目不再提示逾期）。
+     */
+    private fun isOverdue(item: PickupItem): Boolean =
+        item.status != PickupItem.STATUS_TAKEN &&
+            item.deadline != null &&
+            item.deadline <= System.currentTimeMillis()
+
+    /**
      * 小组件 meta 行：尾号/快递 · 截止时间 · 相对时间。
-     * deadline 已逾期时，"已逾期" 三个字用红色（0xFFE53935）高亮。
+     * deadline 已逾期时，"已逾期" 三个字用红色（@color/widget_overdue）高亮。
      *
      * 返回 CharSequence 以便 RemoteViews.setTextViewText 兼容 String 和 SpannableString。
      */
@@ -112,7 +121,7 @@ class PickupViewsFactory(
         if (idx < 0) return joined
         val spannable = SpannableString(joined)
         spannable.setSpan(
-            ForegroundColorSpan(0xFFE53935.toInt()),
+            ForegroundColorSpan(androidx.core.content.ContextCompat.getColor(context, R.color.widget_overdue)),
             idx,
             idx + deadline.label.length,
             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE

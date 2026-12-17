@@ -112,19 +112,55 @@ data class PickupExtraColors(
     val inkTertiary: Color,
     val uncertainBg: Color,
     val orangeSoft: Color,
-    val brandOrange: Color = BrandOrange
+    val brandOrange: Color = BrandOrange,
+    /** 普通（未逾期）卡片：渐变底色起点/终点、描边色、分隔线色 */
+    val cardBgStart: Color,
+    val cardBgEnd: Color,
+    val cardBorder: Color,
+    val cardDivider: Color,
+    /** 逾期卡片：渐变底色起点/终点、描边色、取件码文字色 */
+    val overdueBgStart: Color,
+    val overdueBgEnd: Color,
+    val overdueBorder: Color,
+    val overdueInk: Color,
+    /** 逾期徽章：渐变底色起点/终点与文字色 */
+    val overdueBadgeStart: Color,
+    val overdueBadgeEnd: Color,
+    val overdueBadgeText: Color
 )
 
 private val LightExtraColors = PickupExtraColors(
     inkTertiary = InkTertiary,
     uncertainBg = UncertainBg,
-    orangeSoft = OrangeSoft
+    orangeSoft = OrangeSoft,
+    cardBgStart = Color(0xFFFFFFFF),
+    cardBgEnd = Color(0xFFF3F8FF),
+    cardBorder = Color(0xFFDDE9FB),
+    cardDivider = Color(0xFFECF2FB),
+    overdueBgStart = Color(0xFFFFFBF4),
+    overdueBgEnd = Color(0xFFFFE3C2),
+    overdueBorder = Color(0xFFF7D3A6),
+    overdueInk = Color(0xFF11203F),
+    overdueBadgeStart = Color(0xFFFFCB94),
+    overdueBadgeEnd = Color(0xFFFFAE68),
+    overdueBadgeText = Color(0xFF94470A)
 )
 
 private val DarkExtraColors = PickupExtraColors(
     inkTertiary = DarkInkTertiary,
     uncertainBg = DarkUncertainBg,
-    orangeSoft = DarkOrangeSoft
+    orangeSoft = DarkOrangeSoft,
+    cardBgStart = Color(0xFF181B22),
+    cardBgEnd = Color(0xFF1A2230),
+    cardBorder = Color(0xFF2A3547),
+    cardDivider = Color(0xFF232A36),
+    overdueBgStart = Color(0xFF231A11),
+    overdueBgEnd = Color(0xFF3B2612),
+    overdueBorder = Color(0xFF5C3C1A),
+    overdueInk = Color(0xFFFFD9B3),
+    overdueBadgeStart = Color(0xFF6B431C),
+    overdueBadgeEnd = Color(0xFF8A5624),
+    overdueBadgeText = Color(0xFFFFD9AE)
 )
 
 private val LocalPickupExtraColors = staticCompositionLocalOf { LightExtraColors }

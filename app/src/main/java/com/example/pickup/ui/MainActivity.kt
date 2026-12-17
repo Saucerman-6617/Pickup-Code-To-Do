@@ -7,19 +7,18 @@ import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -67,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -209,18 +209,35 @@ private fun SectionHeader(title: String) {
 @Composable
 private fun DeadlineBadge(deadline: Long?) {
     val display = TimeText.deadline(deadline) ?: return
-    val bg = if (display.isOverdue) {
-        MaterialTheme.colorScheme.error.copy(alpha = 0.12f)
-    } else {
-        pickupColors().orangeSoft
+    val colors = pickupColors()
+    if (display.isOverdue) {
+        // 逾期徽章：橙色渐变胶囊 + 深棕文字
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(
+                    Brush.linearGradient(
+                        listOf(colors.overdueBadgeStart, colors.overdueBadgeEnd)
+                    )
+                )
+                .padding(horizontal = 9.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = display.fullText,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.overdueBadgeText,
+                maxLines = 1
+            )
+        }
+        return
     }
-    val fg = if (display.isOverdue) MaterialTheme.colorScheme.error else pickupColors().brandOrange
-    Surface(shape = RoundedCornerShape(50), color = bg) {
+    Surface(shape = RoundedCornerShape(50), color = colors.orangeSoft) {
         Text(
             text = display.fullText,
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = fg,
+            color = colors.brandOrange,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
@@ -749,20 +766,41 @@ private fun PickupCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
+    val colors = pickupColors()
     val brandBlue = MaterialTheme.colorScheme.primary
-    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val cardBg = MaterialTheme.colorScheme.surface
-    val inkTertiary = pickupColors().inkTertiary
+    val brandOrange = colors.brandOrange
+    val inkTertiary = colors.inkTertiary
     val overdue = item.deadline != null && item.deadline <= System.currentTimeMillis()
-    val info = item.detailInfo()
+    // 快递公司缺失时用占位文案补齐，保证底部信息条内容结构一致
+    val info = item.detailInfo().let { text ->
+        when {
+            !item.courier.isNullOrBlank() -> text
+            text.isBlank() -> "未知快递公司"
+            else -> "$text · 未知快递公司"
+        }
+    }
     val timeLabel = TimeText.compact(item.receivedAt)
+    val shape = RoundedCornerShape(20.dp)
+    // 强调色：逾期暖橙、普通冷蓝，结构一致只换色相
+    val accent = if (overdue) brandOrange else brandBlue
+    val dividerColor = if (overdue) colors.overdueBorder else colors.cardDivider
     Box {
-        Surface(
-            shape = RoundedCornerShape(20.dp),
-            color = cardBg,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
+                .clip(shape)
+                .background(
+                    if (overdue) {
+                        Brush.linearGradient(listOf(colors.overdueBgStart, colors.overdueBgEnd))
+                    } else {
+                        Brush.linearGradient(listOf(colors.cardBgStart, colors.cardBgEnd))
+                    }
+                )
+                .border(
+                    width = 1.dp,
+                    color = if (overdue) colors.overdueBorder else colors.cardBorder,
+                    shape = shape
+                )
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -770,44 +808,31 @@ private fun PickupCard(
                     onLongClick = onMenuOpen
                 )
         ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-            ) {
-                if (overdue) {
-                    Box(
-                        modifier = Modifier
-                            .width(3.dp)
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.error)
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .padding(start = if (overdue) 14.dp else 18.dp, end = 6.dp, top = 12.dp, bottom = 12.dp)
-                ) {
+            Column(Modifier.fillMaxWidth()) {
+                // 主信息区：取件码 + 已取 + 更多菜单，以及驿站行
+                Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = item.code,
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
-                            color = brandBlue,
+                            color = if (overdue) colors.overdueInk else brandBlue,
                             letterSpacing = 0.3.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(6.dp))
+                        // 「已取」统一为描边胶囊，颜色随卡片状态（逾期橙 / 普通蓝）
                         Surface(
                             onClick = onMarkTaken,
                             shape = RoundedCornerShape(50),
-                            color = MaterialTheme.colorScheme.primaryContainer,
+                            color = Color.Transparent,
+                            border = BorderStroke(1.5.dp, accent),
                             modifier = Modifier.height(32.dp)
                         ) {
                             Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                                Text("已取", fontSize = 14.sp, color = brandBlue, fontWeight = FontWeight.Medium)
+                                Text("已取", fontSize = 14.sp, color = accent, fontWeight = FontWeight.Medium)
                             }
                         }
                         Box {
@@ -832,58 +857,50 @@ private fun PickupCard(
                         }
                     }
                     Spacer(Modifier.height(3.dp))
-                    Column(Modifier.padding(end = 12.dp)) {
-                        // 第二行：驿站名；无辅助信息时时间并入本行右侧，避免出现只剩时间的空行
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                item.station,
-                                fontSize = 13.sp,
-                                color = inkSecondary,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (info.isBlank()) {
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = timeLabel,
-                                    fontSize = 12.sp,
-                                    color = inkTertiary,
-                                    maxLines = 1
-                                )
-                            }
-                        }
-                        if (info.isNotBlank() || item.deadline != null) {
-                            Spacer(Modifier.height(4.dp))
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                if (info.isNotBlank()) {
-                                    Text(
-                                        text = info,
-                                        fontSize = 12.sp,
-                                        color = inkTertiary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                } else {
-                                    Spacer(Modifier.weight(1f))
-                                }
-                                if (item.deadline != null) {
-                                    Spacer(Modifier.width(8.dp))
-                                    DeadlineBadge(item.deadline)
-                                }
-                                if (info.isNotBlank()) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = timeLabel,
-                                        fontSize = 12.sp,
-                                        color = inkTertiary,
-                                        maxLines = 1
-                                    )
-                                }
-                            }
-                        }
+                    // 驿站名（时间统一放在底部信息条右侧）
+                    Text(
+                        text = item.station,
+                        fontSize = 13.sp,
+                        // 逾期与正常卡片统一使用深色驿站名
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .padding(end = 12.dp)
+                            .fillMaxWidth()
+                    )
+                }
+                // 辅助信息区：常驻「分隔线 + 固定高度信息条」，保证所有卡片高度一致
+                HorizontalDivider(
+                    thickness = 1.dp,
+                    color = dividerColor,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp)
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .padding(horizontal = 18.dp)
+                        .height(46.dp)
+                ) {
+                    Text(
+                        text = info,
+                        fontSize = 12.sp,
+                        color = inkTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                    if (item.deadline != null) {
+                        Spacer(Modifier.width(8.dp))
+                        DeadlineBadge(item.deadline)
                     }
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = timeLabel,
+                        fontSize = 12.sp,
+                        color = inkTertiary,
+                        maxLines = 1
+                    )
                 }
             }
         }

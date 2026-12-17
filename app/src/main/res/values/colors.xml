@@ -11,6 +11,7 @@
     <color name="widget_text_secondary">#8A8F99</color>
     <color name="widget_divider">#F0F1F4</color>
     <color name="widget_code">#1177F3</color>
+    <color name="widget_overdue">#E53935</color>
 
     <color name="ic_launcher_background">#1177F3</color>
 </resources>
