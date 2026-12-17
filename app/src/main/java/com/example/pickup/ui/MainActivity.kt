@@ -4,12 +4,17 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -48,14 +54,13 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
-import androidx.compose.material3.SwipeToDismissBox
-import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.material3.rememberSwipeToDismissBoxState
+import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -68,12 +73,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -92,7 +102,11 @@ import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
 import com.example.pickup.util.TimeText
 import java.time.Instant
+import java.time.LocalDate
 import java.time.ZoneId
+import kotlin.math.abs
+import kotlin.math.roundToInt
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -133,14 +147,15 @@ private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
 
 /**
- * 列表辅助信息：尾号/快递/柜号。
+ * 列表辅助信息：快递公司 / 柜号 / 运单尾号。
+ * 排序按「快递公司 → 柜号 → 尾号」，宽度不足时优先截断尾号，保住来源与位置信息。
  * 相对时间与截止徽章各自固定在行右侧，不再混排，保证每张卡结构一致。
  */
 private fun PickupItem.detailInfo(): String {
     val head = buildList {
-        trackingTail?.let { add("尾号 $it") }
         courier?.let { add(it) }
         cabinet?.let { if (!station.contains(it)) add(it) }
+        trackingTail?.let { add("尾号 $it") }
     }
     return head.joinToString(" · ")
 }
@@ -234,7 +249,12 @@ private fun DeadlineBadge(deadline: Long?) {
     }
     Surface(shape = RoundedCornerShape(50), color = colors.orangeSoft) {
         Text(
-            text = display.fullText,
+            // 当天截止只显示时刻，跨天保留日期，缩短文案避免挤压左侧信息
+            text = if (deadline != null && isToday(deadline)) {
+                "截止 ${TimeText.clock(deadline)}"
+            } else {
+                display.fullText
+            },
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = colors.brandOrange,
@@ -242,6 +262,12 @@ private fun DeadlineBadge(deadline: Long?) {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
+}
+
+/** 判断时间戳是否落在本地时间的当天 */
+private fun isToday(millis: Long): Boolean {
+    val zone = ZoneId.systemDefault()
+    return Instant.ofEpochMilli(millis).atZone(zone).toLocalDate() == LocalDate.now(zone)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -611,46 +637,70 @@ private fun TabBar(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { onSelect(index) }
+                    .background(
+                        if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
+                    )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(color = brandBlue.copy(alpha = 0.12f))
+                    ) { onSelect(index) }
                     .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        text = label,
-                        fontSize = 15.sp,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isSelected) ink else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                // 文字 + 横线严格居中于按钮；数字圆圈脱离布局流，叠加在文字右侧
+                var labelWidthPx by remember { mutableIntStateOf(0) }
+                val density = LocalDensity.current
+                val circleOffsetX = with(density) {
+                    (labelWidthPx / 2 + 5.dp.roundToPx() + 9.dp.roundToPx()).toDp()
+                }
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(
+                            text = label,
+                            // 字号与右侧 18dp 圆圈对齐，避免文字视觉上比圆圈矮
+                            fontSize = 17.sp,
+                            lineHeight = 20.sp,
+                            fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isSelected) ink else MaterialTheme.colorScheme.onSurfaceVariant,
+                            onTextLayout = { labelWidthPx = it.size.width }
+                        )
+                        Spacer(Modifier.height(2.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(22.dp)
+                                .height(3.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(if (isSelected) brandBlue else Color.Transparent)
+                        )
+                    }
                     if (count > 0) {
-                        Spacer(Modifier.width(5.dp))
-                        // 数量用浅胶囊承载，避免与标题文字混在一起
-                        Surface(
-                            shape = RoundedCornerShape(50),
-                            color = if (isSelected) {
-                                brandBlue.copy(alpha = 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.surfaceContainerHighest
-                            }
+                        // 数量正圆：直径与文字同高，数字几何居中；叠在文字右侧不占布局宽度
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .offset(x = circleOffsetX, y = 1.dp)
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isSelected) {
+                                        brandBlue.copy(alpha = 0.12f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceContainerHighest
+                                    }
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = count.toString(),
-                                fontSize = 11.sp,
+                                text = if (count > 99) "99+" else count.toString(),
+                                fontSize = 10.sp,
+                                lineHeight = 12.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = if (isSelected) brandBlue else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
+                                maxLines = 1
                             )
                         }
                     }
                 }
-                Spacer(Modifier.height(6.dp))
-                Box(
-                    modifier = Modifier
-                        .width(22.dp)
-                        .height(3.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(if (isSelected) brandBlue else Color.Transparent)
-                )
             }
         }
     }
@@ -671,9 +721,9 @@ private enum class SwipeAction(val label: String, val iconRes: Int, val op: Item
 
 /**
  * 统一滑动容器：左滑 = 推进（已取/归档），右滑 = 回退（恢复待取）。
- * 滑动后不改变状态，交回调用方执行并弹出可撤销提示。
+ * 触发规则只看拖动距离（≥ 卡片宽度 35% 且 ≥ 96dp），忽略甩动速度，避免轻扫误触；
+ * 未达阈值松手自动回弹，不执行任何操作。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun SwipeableItemCard(
     startAction: SwipeAction,
@@ -681,49 +731,92 @@ private fun SwipeableItemCard(
     onAction: (SwipeAction) -> Unit,
     content: @Composable () -> Unit
 ) {
-    val state = rememberSwipeToDismissBoxState(
-        confirmValueChange = { value ->
-            val action = when (value) {
-                SwipeToDismissBoxValue.StartToEnd -> startAction
-                SwipeToDismissBoxValue.EndToStart -> endAction
-                else -> SwipeAction.NONE
-            }
-            if (action != SwipeAction.NONE) {
-                onAction(action)
-            }
-            false
-        }
-    )
-    val activeBgAction = if (startAction != SwipeAction.NONE) startAction else endAction
-    val swipeBg = when (activeBgAction) {
+    val scope = rememberCoroutineScope()
+    val haptics = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    var offsetX by remember { mutableFloatStateOf(0f) }
+    val bounce = remember { Animatable(0f) }
+    var resetJob by remember { mutableStateOf<Job?>(null) }
+    var cardWidthPx by remember { mutableIntStateOf(0) }
+
+    val thresholdPx = with(density) {
+        val byWidth = cardWidthPx * 0.30f
+        val byDp = 96.dp.toPx()
+        if (byWidth > byDp) byWidth else byDp
+    }
+    // 未配置对应方向的滑动动作时，该方向不产生位移
+    val maxOffset = if (startAction != SwipeAction.NONE) cardWidthPx.toFloat() else 0f
+    val minOffset = if (endAction != SwipeAction.NONE) -cardWidthPx.toFloat() else 0f
+    val draggingRight = offsetX > 0f
+    val currentAction = when {
+        draggingRight && startAction != SwipeAction.NONE -> startAction
+        !draggingRight && endAction != SwipeAction.NONE -> endAction
+        else -> SwipeAction.NONE
+    }
+    val progress = if (thresholdPx == 0f) 0f else (abs(offsetX) / thresholdPx).coerceIn(0f, 1f)
+    val swipeBg = when (currentAction) {
         SwipeAction.MARK_TAKEN -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHighest
     }
-    SwipeToDismissBox(
-        state = state,
-        enableDismissFromStartToEnd = startAction != SwipeAction.NONE,
-        enableDismissFromEndToStart = endAction != SwipeAction.NONE,
-        backgroundContent = {
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onSizeChanged { cardWidthPx = it.width }
+    ) {
+        // 滑动背景：随拖动进度渐显，越过阈值后完全不透明
+        if (currentAction != SwipeAction.NONE && progress > 0.02f) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .matchParentSize()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(swipeBg)
+                    .background(swipeBg.copy(alpha = 0.35f + 0.65f * progress))
             ) {
-                if (startAction != SwipeAction.NONE) {
+                if (draggingRight) {
                     Box(Modifier.align(Alignment.CenterStart).padding(start = 22.dp)) {
                         SwipeActionHint(startAction, iconFirst = true)
                     }
-                }
-                if (endAction != SwipeAction.NONE) {
+                } else {
                     Box(Modifier.align(Alignment.CenterEnd).padding(end = 22.dp)) {
                         SwipeActionHint(endAction, iconFirst = false)
                     }
                 }
             }
         }
-    ) {
-        content()
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .draggable(
+                    orientation = Orientation.Horizontal,
+                    state = rememberDraggableState { delta ->
+                        resetJob?.cancel()
+                        offsetX = (offsetX + delta).coerceIn(minOffset, maxOffset)
+                    },
+                    onDragStopped = {
+                        // 仅按距离判定，速度不参与，避免轻扫误触
+                        val action = when {
+                            offsetX >= thresholdPx && startAction != SwipeAction.NONE -> startAction
+                            offsetX <= -thresholdPx && endAction != SwipeAction.NONE -> endAction
+                            else -> SwipeAction.NONE
+                        }
+                        if (action != SwipeAction.NONE) {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            onAction(action)
+                        }
+                        // 松手后统一回弹到原位，不回弹会卡在中间
+                        val from = offsetX
+                        resetJob = scope.launch {
+                            bounce.snapTo(from)
+                            bounce.animateTo(0f, tween(durationMillis = 180)) {
+                                offsetX = value
+                            }
+                        }
+                    }
+                )
+        ) {
+            content()
+        }
     }
 }
 
@@ -768,7 +861,6 @@ private fun PickupCard(
 ) {
     val colors = pickupColors()
     val brandBlue = MaterialTheme.colorScheme.primary
-    val brandOrange = colors.brandOrange
     val inkTertiary = colors.inkTertiary
     val overdue = item.deadline != null && item.deadline <= System.currentTimeMillis()
     // 快递公司缺失时用占位文案补齐，保证底部信息条内容结构一致
@@ -781,8 +873,8 @@ private fun PickupCard(
     }
     val timeLabel = TimeText.compact(item.receivedAt)
     val shape = RoundedCornerShape(20.dp)
-    // 强调色：逾期暖橙、普通冷蓝，结构一致只换色相
-    val accent = if (overdue) brandOrange else brandBlue
+    // 强调色：逾期暖橙（加深版，保证浅橙底上对比）、普通冷蓝，结构一致只换色相
+    val accent = if (overdue) colors.overdueAccent else brandBlue
     val dividerColor = if (overdue) colors.overdueBorder else colors.cardDivider
     Box {
         Box(
@@ -861,6 +953,7 @@ private fun PickupCard(
                     Text(
                         text = item.station,
                         fontSize = 13.sp,
+                        lineHeight = 18.sp,
                         // 逾期与正常卡片统一使用深色驿站名
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,

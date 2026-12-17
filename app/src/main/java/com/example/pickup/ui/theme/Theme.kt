@@ -123,6 +123,8 @@ data class PickupExtraColors(
     val overdueBgEnd: Color,
     val overdueBorder: Color,
     val overdueInk: Color,
+    /** 逾期卡片操作按钮强调色（描边 + 文字） */
+    val overdueAccent: Color,
     /** 逾期徽章：渐变底色起点/终点与文字色 */
     val overdueBadgeStart: Color,
     val overdueBadgeEnd: Color,
@@ -141,6 +143,7 @@ private val LightExtraColors = PickupExtraColors(
     overdueBgEnd = Color(0xFFFFE3C2),
     overdueBorder = Color(0xFFF7D3A6),
     overdueInk = Color(0xFF11203F),
+    overdueAccent = Color(0xFFE8590C),
     overdueBadgeStart = Color(0xFFFFCB94),
     overdueBadgeEnd = Color(0xFFFFAE68),
     overdueBadgeText = Color(0xFF94470A)
@@ -158,6 +161,7 @@ private val DarkExtraColors = PickupExtraColors(
     overdueBgEnd = Color(0xFF3B2612),
     overdueBorder = Color(0xFF5C3C1A),
     overdueInk = Color(0xFFFFD9B3),
+    overdueAccent = Color(0xFFFF9A5C),
     overdueBadgeStart = Color(0xFF6B431C),
     overdueBadgeEnd = Color(0xFF8A5624),
     overdueBadgeText = Color(0xFFFFD9AE)
