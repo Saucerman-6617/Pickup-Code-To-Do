@@ -637,10 +637,15 @@ object License {
 
         本应用包含以下第三方开源组件：
 
+        • Jetpack Compose（UI / Runtime / Foundation）— Apache 2.0
         • Jetpack Compose Material3 — Apache 2.0
+        • Compose Material Icons — Apache 2.0
+        • AndroidX Core / AppCompat / Activity — Apache 2.0
         • AndroidX Lifecycle / WorkManager — Apache 2.0
-        • Room (SQLite + ORM) — Apache 2.0
+        • Room（SQLite + ORM）— Apache 2.0
         • DataStore Preferences — Apache 2.0
+        • Google Material Components — Apache 2.0
         • Kotlin Standard Library — Apache 2.0
+        • IconPark 图标库（bytedance）— Apache 2.0
     """.trimIndent()
 }

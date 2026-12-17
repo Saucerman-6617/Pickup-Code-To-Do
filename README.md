@@ -2,12 +2,12 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.15（versionCode 16）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.16（versionCode 17）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
 
-📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.15）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
+📦 下载：[GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases) 提供已签名的 APK（当前 v1.1.16）。安装包为通用 APK，支持 Android 8.0（API 26）及以上。
 
 ---
 
@@ -27,29 +27,26 @@
 
 ## 📋 更新日志
 
-### v1.1.15（2026-12-17）
+### v1.1.16（2026-12-17）
 
-**信息层级与交互细节打磨**
+**已取条目不再展示截止时间**
 
-📋 **卡片信息条**
-- 信息排序调整为「快递公司 · 柜号/货架号 · 尾号 XXXX」，宽度不足时优先截断尾号，快递公司始终可见
-- 截止徽章压缩：当天截止只显示「截止 21:30」，跨天才带日期，减少与时间列争宽
-- 驿站名固定 18sp 行高，单行 / 两行高度稳定，不受系统字体缩放影响
-- 逾期卡片「已取」按钮描边加深为 `#E8590C`，在浅橙渐变底上更清晰
+🧾 **列表**
+- 已取、归档列表移除截止时间徽章，只保留「快递 · 柜号 · 尾号」与接收时间，避免已取条目继续强调截止期限
 
-🗂️ **Tab 栏**
-- 选中项新增浅蓝胶囊底，点击波纹改为低透明度品牌蓝，不再出现整块灰底
-- 数量徽章改为 18dp 正圆，数字几何居中，超过 99 显示 `99+`
-- 标签字号提到 17sp，与圆形徽章等高；蓝色下划线严格居中于文字正下方
+📱 **桌面小组件**
+- 已取条目（开启「显示已取」时）同样不再显示截止时间，与主界面一致
+- 逾期红点、红字高亮仍只作用于未取件条目
 
-👈 **滑动操作重写**
-- 触发只看拖动距离（卡片宽度 30% 与 96dp 取大者），完全忽略甩动速度，轻扫不再误触
-- 未达阈值松手自动回弹；达到阈值触发震动反馈后执行，并弹出 5 秒可撤销提示
-- 待取列表禁止向右滑动，已取 / 归档保留双向滑动
-- 修复拖到中途松手后卡片卡住不回弹的问题
+🔀 **排序一致性**
+- 小组件与主界面共用同一套待取排序（逾期 → 24 小时内截止 → 接收时间倒序），顺序不再错位
+- 小组件与主界面共用信息条拼装逻辑（`DisplayText`），文案格式统一
+
+📜 **其它**
+- 设置页开源许可证补全依赖清单：Compose UI / Material Icons / AndroidX 基础库 / Google Material Components / IconPark 图标库
 
 🧪 **构建验证**
-- Release（versionCode 16）构建成功，lint 通过
+- Release（versionCode 17）构建成功，lint 通过
 
 更早版本见 [GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)。
 

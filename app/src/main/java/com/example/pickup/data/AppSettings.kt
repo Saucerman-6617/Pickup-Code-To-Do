@@ -37,6 +37,11 @@ class AppSettings private constructor(context: Context) {
         get() = sp.getInt(KEY_THEME_MODE, 0)
         set(value) = sp.edit().putInt(KEY_THEME_MODE, value).apply()
 
+    /** 操作模式：0=按钮+滑动 1=仅按钮 2=仅滑动 */
+    var opMode: Int
+        get() = sp.getInt(KEY_OP_MODE, 0)
+        set(value) = sp.edit().putInt(KEY_OP_MODE, value).apply()
+
     var lastCollectAt: Long
         get() = sp.getLong(KEY_LAST_COLLECT, 0L)
         set(value) = sp.edit().putLong(KEY_LAST_COLLECT, value).apply()
@@ -62,6 +67,7 @@ class AppSettings private constructor(context: Context) {
         private const val KEY_WIDGET_SHOW_TAKEN = "widget_show_taken"
         private const val KEY_WIDGET_SHOW_UNCERTAIN = "widget_show_uncertain"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_OP_MODE = "op_mode"
         private const val KEY_LAST_COLLECT = "last_collect"
         private const val KEY_LAST_CONNECTED = "last_connected"
         private const val KEY_LAST_ASK = "last_ask"
@@ -74,4 +80,11 @@ class AppSettings private constructor(context: Context) {
                 instance ?: AppSettings(context).also { instance = it }
             }
     }
+}
+
+/** 操作模式取值：0=按钮+滑动 1=仅按钮 2=仅滑动 */
+object OpMode {
+    const val BOTH = 0
+    const val BUTTON_ONLY = 1
+    const val SWIPE_ONLY = 2
 }

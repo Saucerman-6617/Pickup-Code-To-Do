@@ -93,9 +93,12 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pickup.R
 import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
+import com.example.pickup.data.OpMode
 import com.example.pickup.data.PickupDatabase
 import com.example.pickup.data.PickupItem
 import com.example.pickup.data.PickupRepository
+import com.example.pickup.data.deadlineBadgeText
+import com.example.pickup.data.sortPending
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
@@ -143,32 +146,9 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** 列表辅助信息：快递公司 / 柜号 / 运单尾号，统一走 DisplayText，保证与小组件一致 */
 private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
-
-/**
- * 列表辅助信息：快递公司 / 柜号 / 运单尾号。
- * 排序按「快递公司 → 柜号 → 尾号」，宽度不足时优先截断尾号，保住来源与位置信息。
- * 相对时间与截止徽章各自固定在行右侧，不再混排，保证每张卡结构一致。
- */
-private fun PickupItem.detailInfo(): String {
-    val head = buildList {
-        courier?.let { add(it) }
-        cabinet?.let { if (!station.contains(it)) add(it) }
-        trackingTail?.let { add("尾号 $it") }
-    }
-    return head.joinToString(" · ")
-}
-
-/** 待取排序权重：已逾期 0，24 小时内截止 1，其余 2 */
-private fun deadlineUrgencyRank(item: PickupItem, now: Long = System.currentTimeMillis()): Int {
-    val deadline = item.deadline ?: return 2
-    return when {
-        deadline <= now -> 0
-        deadline <= now + 24 * 60 * 60 * 1000L -> 1
-        else -> 2
-    }
-}
 
 /** 列表分节：标题 + 该节条目 */
 private data class ItemSection(val title: String, val items: List<PickupItem>)
@@ -201,9 +181,7 @@ private fun pendingSections(items: List<PickupItem>, now: Long = System.currentT
     if (overdue.isNotEmpty()) {
         result += ItemSection("已逾期", overdue.sortedBy { it.deadline })
     }
-    val sortedRest = rest.sortedWith(
-        compareBy<PickupItem> { deadlineUrgencyRank(it, now) }.thenByDescending { it.receivedAt }
-    )
+    val sortedRest = sortPending(rest, now)
     result += groupByDate(sortedRest, now)
     return result
 }
@@ -223,6 +201,7 @@ private fun SectionHeader(title: String) {
 /** 截止时间徽章：已逾期红色，未逾期橙色；未设截止时不显示 */
 @Composable
 private fun DeadlineBadge(deadline: Long?) {
+    if (deadline == null) return
     val display = TimeText.deadline(deadline) ?: return
     val colors = pickupColors()
     if (display.isOverdue) {
@@ -249,12 +228,7 @@ private fun DeadlineBadge(deadline: Long?) {
     }
     Surface(shape = RoundedCornerShape(50), color = colors.orangeSoft) {
         Text(
-            // 当天截止只显示时刻，跨天保留日期，缩短文案避免挤压左侧信息
-            text = if (deadline != null && isToday(deadline)) {
-                "截止 ${TimeText.clock(deadline)}"
-            } else {
-                display.fullText
-            },
+            text = deadlineBadgeText(deadline),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = colors.brandOrange,
@@ -262,12 +236,6 @@ private fun DeadlineBadge(deadline: Long?) {
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
-}
-
-/** 判断时间戳是否落在本地时间的当天 */
-private fun isToday(millis: Long): Boolean {
-    val zone = ZoneId.systemDefault()
-    return Instant.ofEpochMilli(millis).atZone(zone).toLocalDate() == LocalDate.now(zone)
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -299,6 +267,10 @@ private fun MainScreen() {
     val listenerEnabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
     val batteryUnrestricted = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
     val everBound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
+    // 操作模式：从设置页返回时随 refreshTick 重新读取
+    val opMode = remember(refreshTick) { AppSettings.get(context).opMode }
+    val swipeEnabled = opMode != OpMode.BUTTON_ONLY
+    val showActionButton = opMode != OpMode.SWIPE_ONLY
 
     val pending = items.filter { it.status == PickupItem.STATUS_PENDING }
     val pendingGroups = pendingSections(pending)
@@ -434,7 +406,8 @@ private fun MainScreen() {
                 if (pending.isEmpty() && uncertain.isEmpty()) {
                     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         Text(
-                            "暂无待取包裹\n收到快递通知后会自动出现在这里",
+                            "暂无待取包裹\n收到快递通知后会自动出现在这里" +
+                                if (!showActionButton) "\n左滑卡片即可标记已取" else "",
                             fontSize = 14.sp,
                             color = inkTertiary,
                             textAlign = TextAlign.Center,
@@ -455,7 +428,8 @@ private fun MainScreen() {
                                 SwipeableItemCard(
                                     startAction = SwipeAction.NONE,
                                     endAction = SwipeAction.MARK_TAKEN,
-                                    onAction = { action -> action.op?.let { performOp(item, it) } }
+                                    onAction = { action -> action.op?.let { performOp(item, it) } },
+                                    enabled = swipeEnabled
                                 ) {
                                     PickupCard(
                                         item = item,
@@ -471,7 +445,8 @@ private fun MainScreen() {
                                         onDelete = {
                                             menuItemId = null
                                             deleting = item
-                                        }
+                                        },
+                                        showActionButton = showActionButton
                                     )
                                 }
                             }
@@ -507,7 +482,9 @@ private fun MainScreen() {
                     },
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
-                    onMenuDismiss = { menuItemId = null }
+                    onMenuDismiss = { menuItemId = null },
+                    swipeEnabled = swipeEnabled,
+                    showActionButton = showActionButton
                 )
             }
 
@@ -530,7 +507,9 @@ private fun MainScreen() {
                     },
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
-                    onMenuDismiss = { menuItemId = null }
+                    onMenuDismiss = { menuItemId = null },
+                    swipeEnabled = swipeEnabled,
+                    showActionButton = showActionButton
                 )
             }
             }
@@ -729,6 +708,7 @@ private fun SwipeableItemCard(
     startAction: SwipeAction,
     endAction: SwipeAction,
     onAction: (SwipeAction) -> Unit,
+    enabled: Boolean = true,
     content: @Composable () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -787,32 +767,35 @@ private fun SwipeableItemCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .offset { IntOffset(offsetX.roundToInt(), 0) }
-                .draggable(
-                    orientation = Orientation.Horizontal,
-                    state = rememberDraggableState { delta ->
-                        resetJob?.cancel()
-                        offsetX = (offsetX + delta).coerceIn(minOffset, maxOffset)
-                    },
-                    onDragStopped = {
-                        // 仅按距离判定，速度不参与，避免轻扫误触
-                        val action = when {
-                            offsetX >= thresholdPx && startAction != SwipeAction.NONE -> startAction
-                            offsetX <= -thresholdPx && endAction != SwipeAction.NONE -> endAction
-                            else -> SwipeAction.NONE
-                        }
-                        if (action != SwipeAction.NONE) {
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            onAction(action)
-                        }
-                        // 松手后统一回弹到原位，不回弹会卡在中间
-                        val from = offsetX
-                        resetJob = scope.launch {
-                            bounce.snapTo(from)
-                            bounce.animateTo(0f, tween(durationMillis = 180)) {
-                                offsetX = value
+                .then(
+                    // 仅按钮模式下关闭拖动手势
+                    if (!enabled) Modifier else Modifier.draggable(
+                        orientation = Orientation.Horizontal,
+                        state = rememberDraggableState { delta ->
+                            resetJob?.cancel()
+                            offsetX = (offsetX + delta).coerceIn(minOffset, maxOffset)
+                        },
+                        onDragStopped = {
+                            // 仅按距离判定，速度不参与，避免轻扫误触
+                            val action = when {
+                                offsetX >= thresholdPx && startAction != SwipeAction.NONE -> startAction
+                                offsetX <= -thresholdPx && endAction != SwipeAction.NONE -> endAction
+                                else -> SwipeAction.NONE
+                            }
+                            if (action != SwipeAction.NONE) {
+                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onAction(action)
+                            }
+                            // 松手后统一回弹到原位，不回弹会卡在中间
+                            val from = offsetX
+                            resetJob = scope.launch {
+                                bounce.snapTo(from)
+                                bounce.animateTo(0f, tween(durationMillis = 180)) {
+                                    offsetX = value
+                                }
                             }
                         }
-                    }
+                    )
                 )
         ) {
             content()
@@ -857,14 +840,15 @@ private fun PickupCard(
     onMarkTaken: () -> Unit,
     onArchive: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    showActionButton: Boolean = true
 ) {
     val colors = pickupColors()
     val brandBlue = MaterialTheme.colorScheme.primary
     val inkTertiary = colors.inkTertiary
     val overdue = item.deadline != null && item.deadline <= System.currentTimeMillis()
     // 快递公司缺失时用占位文案补齐，保证底部信息条内容结构一致
-    val info = item.detailInfo().let { text ->
+    val info = item.metaLine().let { text ->
         when {
             !item.courier.isNullOrBlank() -> text
             text.isBlank() -> "未知快递公司"
@@ -915,16 +899,18 @@ private fun PickupCard(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(6.dp))
-                        // 「已取」统一为描边胶囊，颜色随卡片状态（逾期橙 / 普通蓝）
-                        Surface(
-                            onClick = onMarkTaken,
-                            shape = RoundedCornerShape(50),
-                            color = Color.Transparent,
-                            border = BorderStroke(1.5.dp, accent),
-                            modifier = Modifier.height(32.dp)
-                        ) {
-                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                                Text("已取", fontSize = 14.sp, color = accent, fontWeight = FontWeight.Medium)
+                        // 「已取」统一为描边胶囊，颜色随卡片状态（逾期橙 / 普通蓝）；仅滑动手势模式下隐藏
+                        if (showActionButton) {
+                            Surface(
+                                onClick = onMarkTaken,
+                                shape = RoundedCornerShape(50),
+                                color = Color.Transparent,
+                                border = BorderStroke(1.5.dp, accent),
+                                modifier = Modifier.height(32.dp)
+                            ) {
+                                Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
+                                    Text("已取", fontSize = 14.sp, color = accent, fontWeight = FontWeight.Medium)
+                                }
                             }
                         }
                         Box {
@@ -1014,7 +1000,9 @@ private fun HistoryList(
     onDelete: (PickupItem) -> Unit,
     menuItemId: Long?,
     onMenuOpen: (Long) -> Unit,
-    onMenuDismiss: () -> Unit
+    onMenuDismiss: () -> Unit,
+    swipeEnabled: Boolean = true,
+    showActionButton: Boolean = true
 ) {
     val inkTertiary = pickupColors().inkTertiary
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1040,7 +1028,8 @@ private fun HistoryList(
                 SwipeableItemCard(
                     startAction = startSwipe,
                     endAction = endSwipe,
-                    onAction = { action -> action.op?.let { onOp(item, it) } }
+                    onAction = { action -> action.op?.let { onOp(item, it) } },
+                    enabled = swipeEnabled
                 ) {
                     Box {
                         Surface(
@@ -1072,7 +1061,7 @@ private fun HistoryList(
                                         modifier = Modifier.weight(1f)
                                     )
                                     Spacer(Modifier.width(6.dp))
-                                    if (primaryLabel != null && onPrimary != null) {
+                                    if (primaryLabel != null && onPrimary != null && showActionButton) {
                                         Surface(
                                             onClick = { onPrimary(item) },
                                             shape = RoundedCornerShape(50),
@@ -1106,7 +1095,7 @@ private fun HistoryList(
                                     }
                                 }
                                 Spacer(Modifier.height(2.dp))
-                                val info = item.detailInfo()
+                                val info = item.metaLine()
                                 val timeLabel = TimeText.compact(item.receivedAt)
                                 Column(Modifier.padding(end = 12.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -1123,29 +1112,19 @@ private fun HistoryList(
                                             Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
                                         }
                                     }
-                                    if (info.isNotBlank() || item.deadline != null) {
+                                    if (info.isNotBlank()) {
                                         Spacer(Modifier.height(4.dp))
                                         Row(verticalAlignment = Alignment.CenterVertically) {
-                                            if (info.isNotBlank()) {
-                                                Text(
-                                                    text = info,
-                                                    fontSize = 11.sp,
-                                                    color = inkTertiary,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            } else {
-                                                Spacer(Modifier.weight(1f))
-                                            }
-                                            if (item.deadline != null) {
-                                                Spacer(Modifier.width(8.dp))
-                                                DeadlineBadge(item.deadline)
-                                            }
-                                            if (info.isNotBlank()) {
-                                                Spacer(Modifier.width(8.dp))
-                                                Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
-                                            }
+                                            Text(
+                                                text = info,
+                                                fontSize = 11.sp,
+                                                color = inkTertiary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
                                         }
                                     }
                                 }

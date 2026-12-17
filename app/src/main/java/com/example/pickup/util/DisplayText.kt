@@ -10,10 +10,11 @@ object DisplayText {
 
     private val DAY = DateTimeFormatter.ofPattern("MM-dd HH:mm", Locale.CHINA)
 
+    /** 列表辅助信息：快递公司 · 柜号 · 尾号（顺序即截断优先级，尾号最先被省略） */
     fun meta(station: String, cabinet: String?, tail: String?, courier: String?): String = buildList {
-        tail?.let { add("尾号 $it") }
         courier?.let { add(it) }
         cabinet?.let { if (!station.contains(it)) add(it) }
+        tail?.let { add("尾号 $it") }
     }.joinToString(" · ")
 
     /** 单行详情：快递 · 截止 · 获取时间；截止缺失时显示「无截止日期」占位 */

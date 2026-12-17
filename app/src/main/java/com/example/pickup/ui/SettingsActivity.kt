@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import com.example.pickup.BuildConfig
 import com.example.pickup.R
 import com.example.pickup.data.AppSettings
+import com.example.pickup.data.OpMode
 import com.example.pickup.data.PickupRepository
 import com.example.pickup.parse.UserRuleStore
 import com.example.pickup.ui.theme.pickupColors
@@ -79,11 +80,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var autoArchive by remember { mutableStateOf(settings.autoArchiveTaken) }
     var purgeDays by remember { mutableIntStateOf(settings.autoPurgeDays) }
     var themeMode by remember { mutableIntStateOf(settings.themeMode) }
+    var opMode by remember { mutableIntStateOf(settings.opMode) }
     var showTaken by remember { mutableStateOf(settings.widgetShowTaken) }
     var showUncertain by remember { mutableStateOf(settings.widgetShowUncertain) }
 
     var showPurgeDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
+    var showOpModeDialog by remember { mutableStateOf(false) }
     var showClearItemsDialog by remember { mutableStateOf(false) }
     var showClearRulesDialog by remember { mutableStateOf(false) }
     var clearItemCount by remember { mutableIntStateOf(0) }
@@ -114,6 +117,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     value = themeModeLabel(themeMode),
                     painter = painterResource(R.drawable.ic_theme),
                     onClick = { showThemeDialog = true }
+                )
+                RowDivider()
+                ValueRow(
+                    title = "操作模式",
+                    value = opModeLabel(opMode),
+                    painter = painterResource(R.drawable.ic_hand_drag),
+                    onClick = { showOpModeDialog = true }
                 )
             }
 
@@ -245,6 +255,24 @@ private fun SettingsScreen(onBack: () -> Unit) {
         )
     }
 
+    if (showOpModeDialog) {
+        ChoiceDialog(
+            title = "操作模式",
+            options = listOf(
+                OpMode.BOTH to "按钮 + 滑动",
+                OpMode.BUTTON_ONLY to "仅按钮",
+                OpMode.SWIPE_ONLY to "仅滑动"
+            ),
+            selected = opMode,
+            onDismiss = { showOpModeDialog = false },
+            onSelect = {
+                opMode = it
+                settings.opMode = it
+                showOpModeDialog = false
+            }
+        )
+    }
+
     if (showPurgeDialog) {
         ChoiceDialog(
             title = "自动清理归档数据",
@@ -316,6 +344,12 @@ private fun themeModeLabel(mode: Int): String = when (mode) {
     ThemeMode.LIGHT -> "浅色"
     ThemeMode.DARK -> "深色"
     else -> "跟随系统"
+}
+
+private fun opModeLabel(mode: Int): String = when (mode) {
+    OpMode.BUTTON_ONLY -> "仅按钮"
+    OpMode.SWIPE_ONLY -> "仅滑动"
+    else -> "按钮 + 滑动"
 }
 
 @Composable

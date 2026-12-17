@@ -13,6 +13,9 @@ import com.example.pickup.R
 import com.example.pickup.data.PickupDatabase
 import com.example.pickup.data.PickupItem
 import com.example.pickup.data.WidgetConfig
+import com.example.pickup.data.deadlineBadgeText
+import com.example.pickup.data.sortPending
+import com.example.pickup.util.DisplayText
 import com.example.pickup.util.TimeText
 
 class PickupWidgetService : RemoteViewsService() {
@@ -44,7 +47,10 @@ class PickupViewsFactory(
             if (WidgetConfig.showTaken(context)) add(PickupItem.STATUS_TAKEN)
         }.toIntArray()
         items = runCatching {
-            PickupDatabase.get(context).pickupDao().listSync(statuses)
+            val all = PickupDatabase.get(context).pickupDao().listSync(statuses)
+            // 与主界面共用同一排序：逾期 → 24 小时内截止 → 接收时间倒序；已取条目统一排到最后
+            val (taken, active) = all.partition { it.status == PickupItem.STATUS_TAKEN }
+            sortPending(active) + taken.sortedByDescending { it.receivedAt }
         }.getOrDefault(emptyList())
     }
 
@@ -98,21 +104,22 @@ class PickupViewsFactory(
             item.deadline <= System.currentTimeMillis()
 
     /**
-     * 小组件 meta 行：尾号/快递 · 截止时间 · 相对时间。
+     * 小组件 meta 行：快递 · 柜号 · 尾号 · 截止时间 · 相对时间（已取条目不显示截止）。
      * deadline 已逾期时，"已逾期" 三个字用红色（@color/widget_overdue）高亮。
      *
      * 返回 CharSequence 以便 RemoteViews.setTextViewText 兼容 String 和 SpannableString。
      */
     private fun buildMeta(item: PickupItem): CharSequence {
-        val head = buildList {
-            item.trackingTail?.let { add("尾号 $it") }
-            item.courier?.let { add(it) }
-        }
+        // 与主界面共用 DisplayText，保证「快递 · 柜号 · 尾号」顺序一致
+        val head = DisplayText.meta(item.station, item.cabinet, item.trackingTail, item.courier)
         val deadline = TimeText.deadline(item.deadline)
         val relative = TimeText.relative(item.receivedAt)
         val parts = buildList<String> {
-            if (head.isNotEmpty()) add(head.joinToString(" · "))
-            deadline?.let { add(it.fullText) }
+            if (head.isNotBlank()) add(head)
+            // 已取条目不再展示截止时间，与主界面已取/归档列表保持一致
+            if (item.status != PickupItem.STATUS_TAKEN) {
+                item.deadline?.let { add(deadlineBadgeText(it)) }
+            }
             add(relative)
         }
         val joined = parts.joinToString(" · ")
