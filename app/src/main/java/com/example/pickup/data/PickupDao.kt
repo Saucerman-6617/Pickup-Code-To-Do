@@ -41,6 +41,10 @@ interface PickupDao {
     @Query("SELECT MAX(receivedAt) FROM pickup_items")
     suspend fun latestReceivedAt(): Long?
 
+    /** 按主键查询单条（编辑合并后用于回读最终落库结果） */
+    @Query("SELECT * FROM pickup_items WHERE id = :id LIMIT 1")
+    suspend fun findById(id: Long): PickupItem?
+
     /**
      * 普通插入：仅在确认无同码记录时调用；使用 ABORT 而非 REPLACE，
      * 避免唯一键命中时静默删除旧行并更换自增 id（历史 REPLACE 会丢字段且 id 变化）。

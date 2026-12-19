@@ -13,5 +13,25 @@
     <color name="widget_code">#1177F3</color>
     <color name="widget_overdue">#E53935</color>
 
+    <!-- 小组件卡片配色：对齐主界面（待取冷蓝 / 逾期暖橙 / 疑似紫罗兰 / 已取弱化） -->
+    <color name="widget_card_pending_start">#FFFFFF</color>
+    <color name="widget_card_pending_end">#F3F8FF</color>
+    <color name="widget_card_pending_border">#DDE9FB</color>
+    <color name="widget_card_overdue_start">#FFFBF4</color>
+    <color name="widget_card_overdue_end">#FFE3C2</color>
+    <color name="widget_card_overdue_border">#F7D3A6</color>
+    <color name="widget_card_uncertain_start">#FDFCFF</color>
+    <color name="widget_card_uncertain_end">#F1EDFF</color>
+    <color name="widget_card_uncertain_border">#DDD6FE</color>
+    <color name="widget_card_taken_bg">#FFFFFF</color>
+    <color name="widget_card_taken_border">#F0F1F4</color>
+    <color name="widget_code_overdue">#11203F</color>
+    <color name="widget_code_uncertain">#4C3BA8</color>
+    <color name="widget_code_taken">#8C1177F3</color>
+    <color name="widget_dot_pending">#1177F3</color>
+    <color name="widget_dot_overdue">#E8590C</color>
+    <color name="widget_dot_uncertain">#6D4AE0</color>
+    <color name="widget_dot_taken">#C9CDD4</color>
+
     <color name="ic_launcher_background">#1177F3</color>
 </resources>

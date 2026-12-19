@@ -37,6 +37,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -59,6 +60,7 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -102,6 +104,7 @@ import com.example.pickup.data.PickupRepository
 import com.example.pickup.data.deadlineBadgeText
 import com.example.pickup.data.groupByReceivedDate
 import com.example.pickup.data.pendingSections
+import com.example.pickup.parse.PickupParser
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
@@ -115,10 +118,17 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
+    companion object {
+        /** 桌面小组件点击疑似条目时传入：直接打开该条目的「待确认包裹」弹窗 */
+        const val EXTRA_CONFIRM_ITEM_ID = "extra_confirm_item_id"
+    }
+
     private val themeModeState = mutableIntStateOf(0)
+    private val openConfirmIdState = mutableStateOf<Long?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        openConfirmIdState.value = intent?.getLongExtra(EXTRA_CONFIRM_ITEM_ID, -1L)?.takeIf { it > 0 }
         val settings = com.example.pickup.data.AppSettings.get(this)
         applyThemeMode(settings.themeMode)
         themeModeState.intValue = settings.themeMode
@@ -132,7 +142,20 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             val themeMode by themeModeState
-            PickupTheme(themeMode = themeMode) { MainScreen() }
+            PickupTheme(themeMode = themeMode) {
+                MainScreen(
+                    openConfirmId = openConfirmIdState.value,
+                    onOpenConfirmConsumed = { openConfirmIdState.value = null }
+                )
+            }
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        intent.getLongExtra(EXTRA_CONFIRM_ITEM_ID, -1L).takeIf { it > 0 }?.let {
+            openConfirmIdState.value = it
         }
     }
 
@@ -158,14 +181,19 @@ private fun SectionHeader(title: String) {
         text = title,
         fontSize = 12.sp,
         fontWeight = FontWeight.Medium,
-        color = pickupColors().inkTertiary,
+        // 与「疑似待确认」标题统一使用次级正文色，比 inkTertiary 更清晰
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
         modifier = Modifier.padding(start = 6.dp, top = 4.dp, bottom = 2.dp)
     )
 }
 
 /** 截止时间徽章：已逾期红色，未逾期橙色；未设截止时不显示 */
 @Composable
-private fun DeadlineBadge(deadline: Long?, now: Long = System.currentTimeMillis()) {
+private fun DeadlineBadge(
+    deadline: Long?,
+    now: Long = System.currentTimeMillis(),
+    uncertain: Boolean = false
+) {
     if (deadline == null) return
     val display = TimeText.deadline(deadline, now) ?: return
     val colors = pickupColors()
@@ -191,6 +219,28 @@ private fun DeadlineBadge(deadline: Long?, now: Long = System.currentTimeMillis(
         }
         return
     }
+    // 疑似卡片使用紫罗兰徽章，与卡片色系统一
+    if (uncertain) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(50))
+                .background(
+                    Brush.linearGradient(
+                        listOf(colors.uncertainBadgeStart, colors.uncertainBadgeEnd)
+                    )
+                )
+                .padding(horizontal = 9.dp, vertical = 3.dp)
+        ) {
+            Text(
+                text = deadlineBadgeText(deadline, now),
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.uncertainBadgeText,
+                maxLines = 1
+            )
+        }
+        return
+    }
     Surface(shape = RoundedCornerShape(50), color = colors.orangeSoft) {
         Text(
             text = deadlineBadgeText(deadline, now),
@@ -205,7 +255,10 @@ private fun DeadlineBadge(deadline: Long?, now: Long = System.currentTimeMillis(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun MainScreen() {
+private fun MainScreen(
+    openConfirmId: Long? = null,
+    onOpenConfirmConsumed: () -> Unit = {}
+) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dao = remember { PickupDatabase.get(context).pickupDao() }
     // 必须 remember Flow 实例：否则每次重组都会重新创建 Flow，导致 collectAsStateWithLifecycle 反复取消/重订阅并重查全表
@@ -223,10 +276,23 @@ private fun MainScreen() {
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var menuItemId by remember { mutableStateOf<Long?>(null) }
     var editing by remember { mutableStateOf<PickupItem?>(null) }
+    // 标记本次编辑来自「待确认包裹」弹窗：保存后回到确认弹窗继续核对，而不是直接回主界面
+    var editFromConfirm by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf<PickupItem?>(null) }
     var deleting by remember { mutableStateOf<PickupItem?>(null) }
     var refreshing by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // 桌面小组件点击疑似条目 → 数据加载到后直接打开该条目的确认弹窗
+    LaunchedEffect(openConfirmId, items) {
+        val id = openConfirmId ?: return@LaunchedEffect
+        val target = items.firstOrNull { it.id == id }
+        if (target != null) {
+            tab = 0
+            confirming = target
+            onOpenConfirmConsumed()
+        }
+    }
 
     // 三项权限联合跟踪，每次 ON_RESUME 重新检测
     var refreshTick by remember { mutableLongStateOf(0L) }
@@ -422,10 +488,32 @@ private fun MainScreen() {
                             }
                         }
                         if (uncertain.isNotEmpty()) {
-                            item(key = "uncertain-group") {
-                                UncertainGroup(
-                                    items = uncertain,
-                                    onConfirm = { confirming = it }
+                            item(key = "uncertain-header") { UncertainSectionHeader(uncertain.size) }
+                            items(uncertain, key = { "uncertain-${it.id}" }) { item ->
+                                PickupCard(
+                                    item = item,
+                                    now = now,
+                                    menuExpanded = menuItemId == item.id,
+                                    onMenuOpen = { menuItemId = item.id },
+                                    onMenuDismiss = { menuItemId = null },
+                                    onMarkTaken = {},
+                                    onArchive = {},
+                                    onEdit = {
+                                        menuItemId = null
+                                        editing = item
+                                    },
+                                    onDelete = {
+                                        menuItemId = null
+                                        deleting = item
+                                    },
+                                    // 疑似条目没有滑动操作，确认按钮始终显示
+                                    showActionButton = true,
+                                    uncertain = true,
+                                    onConfirm = { confirming = item },
+                                    onIgnore = {
+                                        menuItemId = null
+                                        scope.launch { PickupRepository.ignoreUncertain(context, item.id) }
+                                    }
                                 )
                             }
                         }
@@ -508,12 +596,22 @@ private fun MainScreen() {
     editing?.let { item ->
         EditItemDialog(
             item = item,
-            onDismiss = { editing = null },
-            onSave = { updated ->
+            onDismiss = {
                 editing = null
+                editFromConfirm = false
+            },
+            onSave = { updated ->
+                val backToConfirm = editFromConfirm
+                editFromConfirm = false
                 scope.launch {
-                    PickupRepository.update(context, updated)
+                    val saved = PickupRepository.update(context, updated)
+                    // 先写入再关闭编辑框，避免中间闪回主列表
+                    editing = null
                     context.toast("已保存")
+                    // 从确认弹窗进来编辑：保存成功后回到确认弹窗，展示最新字段继续核对
+                    if (backToConfirm && saved != null && saved.status == PickupItem.STATUS_UNCERTAIN) {
+                        confirming = saved
+                    }
                 }
             }
         )
@@ -522,13 +620,27 @@ private fun MainScreen() {
     confirming?.let { item ->
         UncertainDialog(
             item = item,
+            now = now,
             onDismiss = { confirming = null },
             onIgnore = {
                 confirming = null
-                scope.launch { PickupRepository.ignoreUncertain(context, item.id) }
+                scope.launch {
+                    PickupRepository.ignoreUncertain(context, item.id)
+                    // 忽略后可 5 秒内撤销：按操作前快照还原疑似状态
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                    val result = snackbarHostState.showSnackbar(
+                        message = "已忽略该包裹",
+                        actionLabel = "撤销",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        PickupRepository.restoreSnapshot(context, item)
+                    }
+                }
             },
             onEdit = {
                 confirming = null
+                editFromConfirm = true
                 editing = item
             },
             onConfirm = {
@@ -828,39 +940,61 @@ private fun PickupCard(
     onArchive: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
-    showActionButton: Boolean = true
+    showActionButton: Boolean = true,
+    uncertain: Boolean = false,
+    onConfirm: () -> Unit = {},
+    onIgnore: () -> Unit = {}
 ) {
     val colors = pickupColors()
     val brandBlue = MaterialTheme.colorScheme.primary
     val inkTertiary = colors.inkTertiary
-    val overdue = item.deadline != null && item.deadline <= now
+    // 疑似卡片始终使用紫罗兰色系，不参与逾期卡片配色
+    val overdue = !uncertain && item.deadline != null && item.deadline <= now
     // 快递公司缺失时的「未知快递公司」占位已下沉到 DisplayText.meta 首项，与小组件共用同一文案与顺序
     val info = item.metaLine()
     val timeLabel = TimeText.compact(item.receivedAt, now)
     val shape = RoundedCornerShape(20.dp)
-    // 强调色：逾期暖橙（加深版，保证浅橙底上对比）、普通冷蓝，结构一致只换色相
-    val accent = if (overdue) colors.overdueAccent else brandBlue
-    val dividerColor = if (overdue) colors.overdueBorder else colors.cardDivider
+    // 三套色相共用同一副骨架：普通冷蓝 / 逾期暖橙 / 疑似紫罗兰，只切换颜色与按钮文案
+    val gradient = when {
+        uncertain -> listOf(colors.uncertainBgStart, colors.uncertainBgEnd)
+        overdue -> listOf(colors.overdueBgStart, colors.overdueBgEnd)
+        else -> listOf(colors.cardBgStart, colors.cardBgEnd)
+    }
+    val borderColor = when {
+        uncertain -> colors.uncertainBorder
+        overdue -> colors.overdueBorder
+        else -> colors.cardBorder
+    }
+    val accent = when {
+        uncertain -> colors.uncertainAccent
+        overdue -> colors.overdueAccent
+        else -> brandBlue
+    }
+    val codeColor = when {
+        uncertain -> colors.uncertainInk
+        overdue -> colors.overdueInk
+        else -> brandBlue
+    }
+    val dividerColor = when {
+        uncertain -> colors.uncertainDivider
+        overdue -> colors.overdueBorder
+        else -> colors.cardDivider
+    }
     Box {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(shape)
-                .background(
-                    if (overdue) {
-                        Brush.linearGradient(listOf(colors.overdueBgStart, colors.overdueBgEnd))
-                    } else {
-                        Brush.linearGradient(listOf(colors.cardBgStart, colors.cardBgEnd))
-                    }
-                )
+                .background(Brush.linearGradient(gradient))
                 .border(
                     width = 1.dp,
-                    color = if (overdue) colors.overdueBorder else colors.cardBorder,
+                    color = borderColor,
                     shape = shape
                 )
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
+                    // 整卡点击不触发任何操作（含疑似卡）；疑似卡仅通过右侧「确认」按钮打开确认弹窗
                     onClick = {},
                     onLongClick = onMenuOpen
                 )
@@ -873,24 +1007,29 @@ private fun PickupCard(
                             text = item.code,
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
-                            color = if (overdue) colors.overdueInk else brandBlue,
+                            color = codeColor,
                             letterSpacing = 0.3.sp,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(6.dp))
-                        // 「已取」统一为描边胶囊，颜色随卡片状态（逾期橙 / 普通蓝）；仅滑动手势模式下隐藏
+                        // 描边胶囊：普通卡「已取」/ 疑似卡「确认」，颜色随卡片色系；仅滑动手势模式下隐藏
                         if (showActionButton) {
                             Surface(
-                                onClick = onMarkTaken,
+                                onClick = if (uncertain) onConfirm else onMarkTaken,
                                 shape = RoundedCornerShape(50),
                                 color = Color.Transparent,
                                 border = BorderStroke(1.5.dp, accent),
                                 modifier = Modifier.height(32.dp)
                             ) {
                                 Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                                    Text("已取", fontSize = 14.sp, color = accent, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        if (uncertain) "确认" else "已取",
+                                        fontSize = 14.sp,
+                                        color = accent,
+                                        fontWeight = FontWeight.Medium
+                                    )
                                 }
                             }
                         }
@@ -907,9 +1046,11 @@ private fun PickupCard(
                                 expanded = menuExpanded,
                                 onDismiss = onMenuDismiss,
                                 showRestore = false,
-                                showArchive = true,
+                                showArchive = !uncertain,
+                                showIgnore = uncertain,
                                 onRestore = {},
                                 onArchive = onArchive,
+                                onIgnore = onIgnore,
                                 onEdit = onEdit,
                                 onDelete = onDelete
                             )
@@ -952,7 +1093,7 @@ private fun PickupCard(
                     )
                     if (item.deadline != null) {
                         Spacer(Modifier.width(8.dp))
-                        DeadlineBadge(item.deadline, now)
+                        DeadlineBadge(item.deadline, now, uncertain)
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -1129,8 +1270,10 @@ private fun ItemMenu(
     onDismiss: () -> Unit,
     showRestore: Boolean,
     showArchive: Boolean,
+    showIgnore: Boolean = false,
     onRestore: () -> Unit,
     onArchive: () -> Unit,
+    onIgnore: () -> Unit = {},
     onEdit: () -> Unit,
     onDelete: () -> Unit
 ) {
@@ -1175,6 +1318,21 @@ private fun ItemMenu(
                     )
                 },
                 onClick = onArchive
+            )
+        }
+        if (showIgnore) {
+            MenuActionItem(
+                label = "忽略",
+                textColor = ink,
+                icon = {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = null,
+                        tint = brandBlue,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                onClick = onIgnore
             )
         }
         MenuActionItem(
@@ -1230,170 +1388,251 @@ private fun MenuActionItem(
     )
 }
 
+/** 疑似待确认分节标题：与「今天 / 昨天 / 更早」同级，取代旧版大色块分组 */
 @Composable
-private fun UncertainGroup(
-    items: List<PickupItem>,
-    onConfirm: (PickupItem) -> Unit
-) {
-    val brandOrange = pickupColors().brandOrange
-    val uncertainBg = pickupColors().uncertainBg
-    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val ink = MaterialTheme.colorScheme.onSurface
-    val brandBlue = MaterialTheme.colorScheme.primary
-    val lineGray = MaterialTheme.colorScheme.outline
-    Surface(shape = RoundedCornerShape(20.dp), color = uncertainBg) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 14.dp)) {
-            Surface(shape = RoundedCornerShape(8.dp), color = brandOrange) {
-                Text(
-                    "疑似",
-                    fontSize = 11.sp,
-                    color = Color.White,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-            Spacer(Modifier.height(4.dp))
-            items.forEachIndexed { index, item ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .clickable { onConfirm(item) }
-                        .padding(vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(brandBlue),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            painter = painterResource(R.drawable.ic_package),
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(
-                            item.code,
-                            fontSize = 22.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = brandBlue
-                        )
-                        Text(item.station, fontSize = 13.sp, color = inkSecondary)
-                    }
-                    // 与上方待取卡片「已取 ›」的右缘对齐：卡片内边距 18+6=24dp，本组仅 14dp，补 10dp
-                    Text("确认 ›", fontSize = 14.sp, color = brandBlue, modifier = Modifier.padding(end = 10.dp))
-                }
-                if (index != items.lastIndex) {
-                    HorizontalDivider(color = lineGray)
-                }
-            }
-        }
+private fun UncertainSectionHeader(count: Int) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = "疑似待确认 · $count",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(Modifier.weight(1f))
+        Text(
+            text = "点「确认」核对后加入待取",
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
+/** 来源包名 → 可读来源标签，帮助用户判断疑似条目的可信度 */
+private fun uncertainSourceLabel(sourcePkg: String): String = when {
+    sourcePkg.isBlank() || sourcePkg == "manual" -> "来自手动录入"
+    sourcePkg.contains("mms", ignoreCase = true) ||
+        sourcePkg.contains("messaging", ignoreCase = true) ||
+        sourcePkg.contains("sms", ignoreCase = true) ||
+        sourcePkg.contains("telephony", ignoreCase = true) -> "来自短信"
+    else -> "来自通知"
+}
+
+/** 疑似待确认弹窗（方案 A）：紫罗兰色系信息卡片 + 明确主次操作 */
 @Composable
 private fun UncertainDialog(
     item: PickupItem,
+    now: Long = System.currentTimeMillis(),
     onDismiss: () -> Unit,
     onIgnore: () -> Unit,
     onEdit: () -> Unit,
     onConfirm: () -> Unit
 ) {
-    val cardBg = MaterialTheme.colorScheme.surface
+    val colors = pickupColors()
     val ink = MaterialTheme.colorScheme.onSurface
-    val inkTertiary = pickupColors().inkTertiary
-    val brandBlue = MaterialTheme.colorScheme.primary
-    val brandOrange = pickupColors().brandOrange
-    val orangeSoft = pickupColors().orangeSoft
-    val lineGray = MaterialTheme.colorScheme.outline
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val inkTertiary = colors.inkTertiary
+    val accent = colors.uncertainAccent
+    val onAccent = colors.uncertainOnAccent
+    val unknownStation = item.station.isBlank() || item.station == PickupParser.UNKNOWN_STATION
+    // 原因文案精简，确保与来源合并后仍保持单行完整显示
+    val reason = if (unknownStation) "未识别到驿站，请核对" else "置信度较低，请核对"
+    val deadlineDisplay = TimeText.deadline(item.deadline, now)
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(24.dp), color = cardBg, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(22.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("疑似，请确认", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = ink)
-                Spacer(Modifier.height(14.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(orangeSoft)
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Text("低置信度，请核对后再保存", fontSize = 13.sp, color = brandOrange)
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(22.dp)) {
+                // 标题行：图标 + 标题 + 关闭按钮垂直居中，关闭按钮带浅灰圆底
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(colors.uncertainBadgeStart),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            painter = painterResource(R.drawable.ic_package),
+                            contentDescription = null,
+                            tint = accent,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        text = "待确认包裹",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = ink,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Surface(
+                        onClick = onDismiss,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surfaceContainerLow,
+                        modifier = Modifier.size(32.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Filled.Close,
+                                contentDescription = "关闭",
+                                tint = inkSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
                 }
-                Spacer(Modifier.height(16.dp))
+                Spacer(Modifier.height(4.dp))
+                // 说明行：原因 + 来源（来源弱化为灰色文字，不再使用胶囊），与标题左对齐
                 Text(
-                    item.code,
-                    fontSize = 34.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = brandBlue,
-                    textAlign = TextAlign.Center
+                    text = "$reason · ${uncertainSourceLabel(item.sourcePkg)}",
+                    fontSize = 12.sp,
+                    color = inkSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth()
                 )
                 Spacer(Modifier.height(14.dp))
-                DetailRow("驿站", item.station)
-                if (!item.cabinet.isNullOrBlank()) DetailRow("柜号", item.cabinet)
-                if (!item.trackingTail.isNullOrBlank()) DetailRow("尾号", item.trackingTail)
-                if (!item.courier.isNullOrBlank()) DetailRow("快递公司", item.courier)
-                Spacer(Modifier.height(18.dp))
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "忽略",
-                        fontSize = 15.sp,
-                        color = inkTertiary,
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable { onIgnore() }
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                // 取件码信息条：加深浅紫渐变；内边距 14dp 与下方详情标签同列对齐
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(Brush.linearGradient(listOf(colors.uncertainCodeBgStart, colors.uncertainCodeBgEnd)))
+                        .border(1.dp, colors.uncertainBorder, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 14.dp, vertical = 12.dp)
+                ) {
+                    Text("取件码", fontSize = 12.sp, color = inkTertiary)
+                    Spacer(Modifier.height(2.dp))
+                    Text(item.code, fontSize = 28.sp, fontWeight = FontWeight.Bold, color = colors.uncertainInk)
+                }
+                Spacer(Modifier.height(12.dp))
+                // 淡紫分隔线：区分取件码块与下方详情
+                HorizontalDivider(thickness = 1.dp, color = colors.uncertainDivider)
+                Spacer(Modifier.height(6.dp))
+                UncertainDetailRow(
+                    label = "驿站",
+                    value = item.station,
+                    valueColor = if (unknownStation) colors.unknownWarn else ink,
+                    suffix = if (unknownStation) "建议补充" else null
+                )
+                if (!item.cabinet.isNullOrBlank()) UncertainDetailRow("柜号", item.cabinet)
+                if (!item.trackingTail.isNullOrBlank()) UncertainDetailRow("尾号", item.trackingTail)
+                UncertainDetailRow(
+                    label = "快递公司",
+                    value = item.courier?.takeIf { it.isNotBlank() } ?: "—",
+                    valueColor = if (item.courier.isNullOrBlank()) inkTertiary else ink
+                )
+                if (deadlineDisplay != null) {
+                    UncertainDetailRow(
+                        label = "截止",
+                        value = deadlineDisplay.timeText + if (deadlineDisplay.isOverdue) "（已逾期）" else "",
+                        valueColor = if (deadlineDisplay.isOverdue) colors.overdueAccent else ink
                     )
-                    Spacer(Modifier.weight(1f))
+                }
+                UncertainDetailRow("接收", TimeText.relative(item.receivedAt, now))
+                Spacer(Modifier.height(16.dp))
+                // 次级操作：忽略（中性线框，边框加深为可见浅灰）/ 修改（紫罗兰线框）等宽
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Surface(
+                        onClick = onIgnore,
+                        shape = RoundedCornerShape(50),
+                        color = Color.Transparent,
+                        border = BorderStroke(1.dp, colors.mutedBorder),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("忽略", fontSize = 15.sp, color = inkSecondary)
+                        }
+                    }
                     Surface(
                         onClick = onEdit,
                         shape = RoundedCornerShape(50),
                         color = Color.Transparent,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, brandBlue.copy(alpha = 0.55f)),
-                        modifier = Modifier.height(40.dp)
+                        border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
                     ) {
-                        Box(Modifier.padding(horizontal = 20.dp), contentAlignment = Alignment.Center) {
-                            Text("修改", fontSize = 15.sp, color = brandBlue)
-                        }
-                    }
-                    Spacer(Modifier.width(10.dp))
-                    Surface(
-                        onClick = onConfirm,
-                        shape = RoundedCornerShape(50),
-                        color = brandBlue,
-                        modifier = Modifier.height(40.dp)
-                    ) {
-                        Box(Modifier.padding(horizontal = 18.dp), contentAlignment = Alignment.Center) {
-                            Text("确认有效", fontSize = 15.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                        Box(contentAlignment = Alignment.Center) {
+                            Text("修改", fontSize = 15.sp, color = accent, fontWeight = FontWeight.Medium)
                         }
                     }
                 }
+                Spacer(Modifier.height(8.dp))
+                // 主操作：确认加入待取（紫罗兰填充，与卡片色系统一）
+                Surface(
+                    onClick = onConfirm,
+                    shape = RoundedCornerShape(50),
+                    color = accent,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Text("确认加入待取", fontSize = 16.sp, color = onAccent, fontWeight = FontWeight.Medium)
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "忽略后可在「归档」中找回",
+                    fontSize = 11.sp,
+                    color = inkTertiary,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.fillMaxWidth()
+                )
             }
         }
     }
 }
 
+/** 详情行：标签固定 64dp + 值撑满，start 14dp 与取件码块左内边距同列对齐，行间无分割线 */
 @Composable
-private fun DetailRow(label: String, value: String) {
-    val ink = MaterialTheme.colorScheme.onSurface
+private fun UncertainDetailRow(
+    label: String,
+    value: String,
+    valueColor: Color = MaterialTheme.colorScheme.onSurface,
+    suffix: String? = null
+) {
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val inkTertiary = pickupColors().inkTertiary
-    val lineGray = MaterialTheme.colorScheme.outline
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 9.dp),
+            .padding(start = 14.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Text(label, fontSize = 14.sp, color = inkTertiary, modifier = Modifier.width(76.dp))
-        Text(value, fontSize = 15.sp, color = ink)
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            color = inkSecondary,
+            modifier = Modifier.width(64.dp)
+        )
+        // 值 + 后缀同组排列，后缀紧跟值而不是被推到行尾
+        Row(
+            modifier = Modifier.weight(1f),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                text = value,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = valueColor,
+                lineHeight = 21.sp,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            if (suffix != null) {
+                Spacer(Modifier.width(6.dp))
+                Text(text = suffix, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
+            }
+        }
     }
-    HorizontalDivider(color = lineGray)
 }
 
 @Composable

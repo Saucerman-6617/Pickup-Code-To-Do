@@ -34,7 +34,6 @@ val InkSecondary = Color(0xFF6B6F76)
 val InkTertiary = Color(0xFF9AA0A6)
 val LineGray = Color(0xFFF0F1F4)
 val BlueSoft = Color(0xFFE8F1FE)
-val UncertainBg = Color(0xFFEEF5FD)
 val OrangeSoft = Color(0xFFFFF3E6)
 val DangerRed = Color(0xFFE5484D)
 
@@ -48,7 +47,6 @@ private val DarkInkSecondary = Color(0xFF9BA1AB)
 private val DarkInkTertiary = Color(0xFF6B707B)
 private val DarkLineGray = Color(0xFF252A33)
 private val DarkBlueSoft = Color(0xFF102A47)
-private val DarkUncertainBg = Color(0xFF1C2430)
 private val DarkOrangeSoft = Color(0xFF3A2510)
 private val DarkBrandBlue = Color(0xFF5AA0FF)
 
@@ -110,7 +108,6 @@ private val PickupDarkColorScheme = darkColorScheme(
 // ============================================================
 data class PickupExtraColors(
     val inkTertiary: Color,
-    val uncertainBg: Color,
     val orangeSoft: Color,
     val brandOrange: Color = BrandOrange,
     /** 普通（未逾期）卡片：渐变底色起点/终点、描边色、分隔线色 */
@@ -128,12 +125,30 @@ data class PickupExtraColors(
     /** 逾期徽章：渐变底色起点/终点与文字色 */
     val overdueBadgeStart: Color,
     val overdueBadgeEnd: Color,
-    val overdueBadgeText: Color
+    val overdueBadgeText: Color,
+    /** 疑似待确认卡片：与普通/逾期卡同骨架，仅切换紫罗兰色系 */
+    val uncertainBgStart: Color,
+    val uncertainBgEnd: Color,
+    val uncertainBorder: Color,
+    val uncertainDivider: Color,
+    val uncertainInk: Color,
+    val uncertainAccent: Color,
+    val uncertainBadgeStart: Color,
+    val uncertainBadgeEnd: Color,
+    val uncertainBadgeText: Color,
+    /** 紫罗兰主按钮上的文字色（深色模式下紫罗兰较亮，改用深色文字保证对比度） */
+    val uncertainOnAccent: Color,
+    /** 疑似弹窗「未知驿站」警示文字色（深琥珀，保留警示感） */
+    val unknownWarn: Color,
+    /** 疑似弹窗取件码块专用渐变（比卡片底色略深，突出取件码） */
+    val uncertainCodeBgStart: Color,
+    val uncertainCodeBgEnd: Color,
+    /** 中性线框按钮边框（忽略按钮，浅灰可见） */
+    val mutedBorder: Color
 )
 
 private val LightExtraColors = PickupExtraColors(
     inkTertiary = InkTertiary,
-    uncertainBg = UncertainBg,
     orangeSoft = OrangeSoft,
     cardBgStart = Color(0xFFFFFFFF),
     cardBgEnd = Color(0xFFF3F8FF),
@@ -146,12 +161,25 @@ private val LightExtraColors = PickupExtraColors(
     overdueAccent = Color(0xFFE8590C),
     overdueBadgeStart = Color(0xFFFFCB94),
     overdueBadgeEnd = Color(0xFFFFAE68),
-    overdueBadgeText = Color(0xFF94470A)
+    overdueBadgeText = Color(0xFF94470A),
+    uncertainBgStart = Color(0xFFFDFCFF),
+    uncertainBgEnd = Color(0xFFF1EDFF),
+    uncertainBorder = Color(0xFFDDD6FE),
+    uncertainDivider = Color(0xFFEBE6FF),
+    uncertainInk = Color(0xFF4C3BA8),
+    uncertainAccent = Color(0xFF6D4AE0),
+    uncertainBadgeStart = Color(0xFFDCD2FF),
+    uncertainBadgeEnd = Color(0xFFC3B0FB),
+    uncertainBadgeText = Color(0xFF3F2E8C),
+    uncertainOnAccent = Color(0xFFFFFFFF),
+    unknownWarn = Color(0xFFB47100),
+    uncertainCodeBgStart = Color(0xFFF8F4FF),
+    uncertainCodeBgEnd = Color(0xFFEDE6FF),
+    mutedBorder = Color(0xFFC9CDD4)
 )
 
 private val DarkExtraColors = PickupExtraColors(
     inkTertiary = DarkInkTertiary,
-    uncertainBg = DarkUncertainBg,
     orangeSoft = DarkOrangeSoft,
     cardBgStart = Color(0xFF181B22),
     cardBgEnd = Color(0xFF1A2230),
@@ -164,7 +192,21 @@ private val DarkExtraColors = PickupExtraColors(
     overdueAccent = Color(0xFFFF9A5C),
     overdueBadgeStart = Color(0xFF6B431C),
     overdueBadgeEnd = Color(0xFF8A5624),
-    overdueBadgeText = Color(0xFFFFD9AE)
+    overdueBadgeText = Color(0xFFFFD9AE),
+    uncertainBgStart = Color(0xFF1A1626),
+    uncertainBgEnd = Color(0xFF241D3A),
+    uncertainBorder = Color(0xFF3E3260),
+    uncertainDivider = Color(0xFF2C2444),
+    uncertainInk = Color(0xFFD9CFFF),
+    uncertainAccent = Color(0xFFA48CFF),
+    uncertainBadgeStart = Color(0xFF4A3B7A),
+    uncertainBadgeEnd = Color(0xFF5C4A94),
+    uncertainBadgeText = Color(0xFFEDE7FF),
+    uncertainOnAccent = Color(0xFF201936),
+    unknownWarn = Color(0xFFFFC46B),
+    uncertainCodeBgStart = Color(0xFF1F1A2E),
+    uncertainCodeBgEnd = Color(0xFF2A2244),
+    mutedBorder = Color(0xFF4A505C)
 )
 
 private val LocalPickupExtraColors = staticCompositionLocalOf { LightExtraColors }

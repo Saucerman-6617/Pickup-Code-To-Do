@@ -10,5 +10,25 @@
     <color name="widget_code">#5AA0FF</color>
     <color name="widget_overdue">#FF7B72</color>
 
+    <!-- 小组件卡片配色（深色，对齐主界面深色卡片） -->
+    <color name="widget_card_pending_start">#181B22</color>
+    <color name="widget_card_pending_end">#1A2230</color>
+    <color name="widget_card_pending_border">#2A3547</color>
+    <color name="widget_card_overdue_start">#231A11</color>
+    <color name="widget_card_overdue_end">#3B2612</color>
+    <color name="widget_card_overdue_border">#5C3C1A</color>
+    <color name="widget_card_uncertain_start">#1A1626</color>
+    <color name="widget_card_uncertain_end">#241D3A</color>
+    <color name="widget_card_uncertain_border">#3E3260</color>
+    <color name="widget_card_taken_bg">#181B22</color>
+    <color name="widget_card_taken_border">#2A2C30</color>
+    <color name="widget_code_overdue">#FFD9B3</color>
+    <color name="widget_code_uncertain">#D9CFFF</color>
+    <color name="widget_code_taken">#995AA0FF</color>
+    <color name="widget_dot_pending">#5AA0FF</color>
+    <color name="widget_dot_overdue">#FF9A5C</color>
+    <color name="widget_dot_uncertain">#A48CFF</color>
+    <color name="widget_dot_taken">#4A505C</color>
+
     <color name="ic_launcher_background">#0E1015</color>
 </resources>

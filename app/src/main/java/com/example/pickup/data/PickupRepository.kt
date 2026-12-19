@@ -341,7 +341,11 @@ object PickupRepository {
         WidgetRefresher.refresh(context)
     }
 
-    suspend fun update(context: Context, item: PickupItem) {
+    /**
+     * 保存编辑结果，返回最终落库的记录（可能因 dedupeKey 冲突被合并到另一行）。
+     * 编辑疑似条目后需要回读真实数据重新展示确认弹窗，因此返回值可能为 null（记录已被合并删除）。
+     */
+    suspend fun update(context: Context, item: PickupItem): PickupItem? {
         // UI 编辑后 code/station/tail 可能变了，重算 codeNorm/dedupeKey 避免键与字段失配
         val normalizedStation = item.station.trim().ifBlank { PickupParser.UNKNOWN_STATION }
         val trimmedCode = item.code.trim()
@@ -353,8 +357,9 @@ object PickupRepository {
         )
         // updateMergingConflict 在事务内处理与既有记录 dedupeKey 相同的情况（合并而非直接删除），
         // 避免唯一键冲突崩溃与历史状态丢失
-        dao(context).updateMergingConflict(updated)
+        val finalId = dao(context).updateMergingConflict(updated)
         WidgetRefresher.refresh(context)
+        return dao(context).findById(finalId)
     }
 
     suspend fun delete(context: Context, id: Long) {
