@@ -17,7 +17,8 @@ import com.example.pickup.util.TimeText
 object WidgetRefresher {
 
     fun render(context: Context, manager: AppWidgetManager, appWidgetId: Int) {
-        val views = RemoteViews(context.packageName, R.layout.widget_root)
+        // 按当前样式选择独立根布局，颜色全部来自布局默认值，不下发任何运行时改色动作
+        val views = RemoteViews(context.packageName, rootLayoutOf(currentWidgetStyle(context)))
 
         val adapter = Intent(context, PickupWidgetService::class.java).apply {
             putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, appWidgetId)
@@ -84,6 +85,8 @@ object WidgetRefresher {
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(ComponentName(context, PickupWidgetProvider::class.java))
         if (ids.isEmpty()) return
+        // 三种样式对应三套不同布局 id（widget_root / _light / _dark）：
+        // 样式切换即布局 id 变化，宿主会重新 inflate 整棵视图树；颜色均来自布局默认值，无需重置动作
         ids.forEach { id ->
             manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list)
             render(context, manager, id)

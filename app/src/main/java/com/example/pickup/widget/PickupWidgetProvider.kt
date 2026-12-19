@@ -25,7 +25,8 @@ class PickupWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
-        appWidgetIds.forEach { id -> WidgetRefresher.render(context, manager, id) }
+        // 统一走 refresh，确保样式切换检测与重置逻辑在添加 / 系统更新入口同样生效
+        WidgetRefresher.refresh(context)
     }
 
     override fun onAppWidgetOptionsChanged(

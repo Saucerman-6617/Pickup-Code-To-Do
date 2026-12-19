@@ -32,6 +32,7 @@ import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -72,6 +73,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
+import com.example.pickup.data.WidgetThemeStyle
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.util.TimeText
 
@@ -563,6 +565,62 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
             lineHeight = 19.sp
         )
     }
+}
+
+@Composable
+fun ChoiceDialog(
+    title: String,
+    options: List<Pair<Int, String>>,
+    selected: Int,
+    onDismiss: () -> Unit,
+    onSelect: (Int) -> Unit
+) {
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val ink = MaterialTheme.colorScheme.onSurface
+    val inkTertiary = pickupColors().inkTertiary
+    val lineGray = MaterialTheme.colorScheme.outline
+    UiDialog(onDismiss = onDismiss) {
+        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = ink)
+        Spacer(Modifier.height(10.dp))
+        options.forEach { (value, label) ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(value) }
+                    .padding(vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    label,
+                    fontSize = 16.sp,
+                    color = if (value == selected) brandBlue else ink,
+                    modifier = Modifier.weight(1f)
+                )
+                if (value == selected) {
+                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = brandBlue, modifier = Modifier.size(20.dp))
+                }
+            }
+            HorizontalDivider(color = lineGray)
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            "取消",
+            fontSize = 14.sp,
+            color = inkTertiary,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onDismiss() }
+                .padding(vertical = 8.dp),
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+/** 小组件主题样式选项文案 */
+fun widgetThemeStyleLabel(style: Int): String = when (style) {
+    WidgetThemeStyle.LIGHT -> "浅色"
+    WidgetThemeStyle.DARK -> "深色"
+    else -> "跟随系统"
 }
 
 private enum class StatusPos { POS, NEG, NEUTRAL }

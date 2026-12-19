@@ -21,6 +21,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -29,12 +30,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.example.pickup.data.AppSettings
 import com.example.pickup.data.WidgetConfig
+import com.example.pickup.data.WidgetThemeStyle
 import com.example.pickup.ui.CardSurface
+import com.example.pickup.ui.ChoiceDialog
 import com.example.pickup.ui.OutlineButton
 import com.example.pickup.ui.PickupTopBar
 import com.example.pickup.ui.PrimaryButton
 import com.example.pickup.ui.RowDivider
 import com.example.pickup.ui.SwitchRow
+import com.example.pickup.ui.ValueRow
+import com.example.pickup.ui.widgetThemeStyleLabel
 import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
@@ -60,12 +65,13 @@ class WidgetConfigActivity : ComponentActivity() {
                 WidgetConfigScreen(
                     initialShowTaken = WidgetConfig.showTaken(this),
                     initialShowUncertain = WidgetConfig.showUncertain(this),
+                    initialThemeStyle = WidgetConfig.themeStyle(this),
                     onCancel = {
                         setResult(RESULT_CANCELED)
                         finish()
                     },
-                    onDone = { showTaken, showUncertain ->
-                        WidgetConfig.save(this, showTaken, showUncertain)
+                    onDone = { showTaken, showUncertain, themeStyle ->
+                        WidgetConfig.save(this, showTaken, showUncertain, themeStyle)
                         WidgetRefresher.refresh(this)
                         setResult(
                             RESULT_OK,
@@ -83,11 +89,14 @@ class WidgetConfigActivity : ComponentActivity() {
 private fun WidgetConfigScreen(
     initialShowTaken: Boolean,
     initialShowUncertain: Boolean,
+    initialThemeStyle: Int,
     onCancel: () -> Unit,
-    onDone: (Boolean, Boolean) -> Unit
+    onDone: (Boolean, Boolean, Int) -> Unit
 ) {
     var showTaken by remember { mutableStateOf(initialShowTaken) }
     var showUncertain by remember { mutableStateOf(initialShowUncertain) }
+    var themeStyle by remember { mutableIntStateOf(initialThemeStyle) }
+    var showThemeDialog by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -104,6 +113,12 @@ private fun WidgetConfigScreen(
         ) {
             Spacer(Modifier.height(8.dp))
             CardSurface {
+                ValueRow(
+                    title = "小组件主题样式",
+                    value = widgetThemeStyleLabel(themeStyle),
+                    onClick = { showThemeDialog = true }
+                )
+                RowDivider()
                 SwitchRow(
                     title = "显示疑似待确认",
                     checked = showUncertain,
@@ -126,7 +141,24 @@ private fun WidgetConfigScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             OutlineButton("取消", onClick = onCancel)
-            PrimaryButton("完成", onClick = { onDone(showTaken, showUncertain) })
+            PrimaryButton("完成", onClick = { onDone(showTaken, showUncertain, themeStyle) })
         }
+    }
+
+    if (showThemeDialog) {
+        ChoiceDialog(
+            title = "小组件主题样式",
+            options = listOf(
+                WidgetThemeStyle.FOLLOW_SYSTEM to "跟随系统",
+                WidgetThemeStyle.LIGHT to "浅色",
+                WidgetThemeStyle.DARK to "深色"
+            ),
+            selected = themeStyle,
+            onDismiss = { showThemeDialog = false },
+            onSelect = {
+                themeStyle = it
+                showThemeDialog = false
+            }
+        )
     }
 }

@@ -23,13 +23,11 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -43,14 +41,17 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.pickup.BuildConfig
 import com.example.pickup.R
 import com.example.pickup.data.AppSettings
 import com.example.pickup.data.OpMode
 import com.example.pickup.data.PickupRepository
+import com.example.pickup.data.WidgetThemeStyle
 import com.example.pickup.parse.UserRuleStore
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
@@ -83,10 +84,12 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var opMode by remember { mutableIntStateOf(settings.opMode) }
     var showTaken by remember { mutableStateOf(settings.widgetShowTaken) }
     var showUncertain by remember { mutableStateOf(settings.widgetShowUncertain) }
+    var widgetThemeStyle by remember { mutableIntStateOf(settings.widgetThemeStyle) }
 
     var showPurgeDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showOpModeDialog by remember { mutableStateOf(false) }
+    var showWidgetThemeDialog by remember { mutableStateOf(false) }
     var showClearItemsDialog by remember { mutableStateOf(false) }
     var showClearRulesDialog by remember { mutableStateOf(false) }
     var clearItemCount by remember { mutableIntStateOf(0) }
@@ -94,6 +97,25 @@ private fun SettingsScreen(onBack: () -> Unit) {
     var showPrivacy by remember { mutableStateOf(false) }
     var showLicense by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
+
+    // 每次回到前台时重读设置：从桌面长按小组件进入「小组件设置」修改配置后返回本页，
+    // 内存里的状态需要与 SharedPreferences 重新对齐，否则显示旧值
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                autoArchive = settings.autoArchiveTaken
+                purgeDays = settings.autoPurgeDays
+                themeMode = settings.themeMode
+                opMode = settings.opMode
+                showTaken = settings.widgetShowTaken
+                showUncertain = settings.widgetShowUncertain
+                widgetThemeStyle = settings.widgetThemeStyle
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = Modifier
@@ -175,6 +197,13 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 IconSettingRow(painterResource(R.drawable.ic_widget), "创建桌面小组件", trailingChevron = true) {
                     requestPinWidget(context)
                 }
+                RowDivider()
+                ValueRow(
+                    title = "小组件主题样式",
+                    value = widgetThemeStyleLabel(widgetThemeStyle),
+                    painter = painterResource(R.drawable.ic_theme),
+                    onClick = { showWidgetThemeDialog = true }
+                )
                 RowDivider()
                 SwitchRow(
                     title = "显示疑似待确认",
@@ -269,6 +298,25 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 opMode = it
                 settings.opMode = it
                 showOpModeDialog = false
+            }
+        )
+    }
+
+    if (showWidgetThemeDialog) {
+        ChoiceDialog(
+            title = "小组件主题样式",
+            options = listOf(
+                WidgetThemeStyle.FOLLOW_SYSTEM to "跟随系统",
+                WidgetThemeStyle.LIGHT to "浅色",
+                WidgetThemeStyle.DARK to "深色"
+            ),
+            selected = widgetThemeStyle,
+            onDismiss = { showWidgetThemeDialog = false },
+            onSelect = {
+                widgetThemeStyle = it
+                settings.widgetThemeStyle = it
+                showWidgetThemeDialog = false
+                WidgetRefresher.refresh(context)
             }
         )
     }
@@ -415,54 +463,5 @@ private fun requestPinWidget(context: android.content.Context) {
         context.toast("已请求添加小组件，请在系统弹窗中确认")
     } else {
         context.toast("创建失败，请检查是否授予创建桌面快捷方式的权限")
-    }
-}
-
-@Composable
-private fun ChoiceDialog(
-    title: String,
-    options: List<Pair<Int, String>>,
-    selected: Int,
-    onDismiss: () -> Unit,
-    onSelect: (Int) -> Unit
-) {
-    val brandBlue = MaterialTheme.colorScheme.primary
-    val ink = MaterialTheme.colorScheme.onSurface
-    val inkTertiary = pickupColors().inkTertiary
-    val lineGray = MaterialTheme.colorScheme.outline
-    UiDialog(onDismiss = onDismiss) {
-        Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = ink)
-        Spacer(Modifier.height(10.dp))
-        options.forEach { (value, label) ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable { onSelect(value) }
-                    .padding(vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    label,
-                    fontSize = 16.sp,
-                    color = if (value == selected) brandBlue else ink,
-                    modifier = Modifier.weight(1f)
-                )
-                if (value == selected) {
-                    Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = brandBlue, modifier = Modifier.size(20.dp))
-                }
-            }
-            HorizontalDivider(color = lineGray)
-        }
-        Spacer(Modifier.height(14.dp))
-        Text(
-            "取消",
-            fontSize = 14.sp,
-            color = inkTertiary,
-            modifier = Modifier
-                .fillMaxWidth()
-                .clickable { onDismiss() }
-                .padding(vertical = 8.dp),
-            textAlign = TextAlign.Center
-        )
     }
 }

@@ -144,7 +144,9 @@ data class PickupExtraColors(
     val uncertainCodeBgStart: Color,
     val uncertainCodeBgEnd: Color,
     /** 中性线框按钮边框（忽略按钮，浅灰可见） */
-    val mutedBorder: Color
+    val mutedBorder: Color,
+    /** 普通待取卡取件码蓝色：深色模式单独提亮，避免比逾期/疑似取件码显得更暗 */
+    val codeBlue: Color
 )
 
 private val LightExtraColors = PickupExtraColors(
@@ -175,7 +177,8 @@ private val LightExtraColors = PickupExtraColors(
     unknownWarn = Color(0xFFB47100),
     uncertainCodeBgStart = Color(0xFFF8F4FF),
     uncertainCodeBgEnd = Color(0xFFEDE6FF),
-    mutedBorder = Color(0xFFC9CDD4)
+    mutedBorder = Color(0xFFC9CDD4),
+    codeBlue = BrandBlue
 )
 
 private val DarkExtraColors = PickupExtraColors(
@@ -206,7 +209,8 @@ private val DarkExtraColors = PickupExtraColors(
     unknownWarn = Color(0xFFFFC46B),
     uncertainCodeBgStart = Color(0xFF1F1A2E),
     uncertainCodeBgEnd = Color(0xFF2A2244),
-    mutedBorder = Color(0xFF4A505C)
+    mutedBorder = Color(0xFF4A505C),
+    codeBlue = Color(0xFF8CC3FF)
 )
 
 private val LocalPickupExtraColors = staticCompositionLocalOf { LightExtraColors }

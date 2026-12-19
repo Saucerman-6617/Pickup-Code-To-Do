@@ -973,7 +973,7 @@ private fun PickupCard(
     val codeColor = when {
         uncertain -> colors.uncertainInk
         overdue -> colors.overdueInk
-        else -> brandBlue
+        else -> colors.codeBlue
     }
     val dividerColor = when {
         uncertain -> colors.uncertainDivider

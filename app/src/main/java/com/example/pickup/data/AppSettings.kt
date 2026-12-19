@@ -32,6 +32,11 @@ class AppSettings private constructor(context: Context) {
         get() = sp.getBoolean(KEY_WIDGET_SHOW_UNCERTAIN, true)
         set(value) = sp.edit().putBoolean(KEY_WIDGET_SHOW_UNCERTAIN, value).apply()
 
+    /** 小组件主题样式：0=跟随系统 1=浅色 2=深色 */
+    var widgetThemeStyle: Int
+        get() = sp.getInt(KEY_WIDGET_THEME_STYLE, WidgetThemeStyle.FOLLOW_SYSTEM)
+        set(value) = sp.edit().putInt(KEY_WIDGET_THEME_STYLE, value).apply()
+
     /** 主题模式：0=跟随系统 1=浅色 2=深色 */
     var themeMode: Int
         get() = sp.getInt(KEY_THEME_MODE, 0)
@@ -56,6 +61,7 @@ class AppSettings private constructor(context: Context) {
         private const val KEY_AUTO_PURGE_DAYS = "auto_purge_days"
         private const val KEY_WIDGET_SHOW_TAKEN = "widget_show_taken"
         private const val KEY_WIDGET_SHOW_UNCERTAIN = "widget_show_uncertain"
+        private const val KEY_WIDGET_THEME_STYLE = "widget_theme_style"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_OP_MODE = "op_mode"
         private const val KEY_LAST_COLLECT = "last_collect"
@@ -76,4 +82,11 @@ object OpMode {
     const val BOTH = 0
     const val BUTTON_ONLY = 1
     const val SWIPE_ONLY = 2
+}
+
+/** 小组件主题样式取值：0=跟随系统 1=浅色 2=深色 */
+object WidgetThemeStyle {
+    const val FOLLOW_SYSTEM = 0
+    const val LIGHT = 1
+    const val DARK = 2
 }

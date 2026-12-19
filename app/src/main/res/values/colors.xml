@@ -33,5 +33,55 @@
     <color name="widget_dot_uncertain">#6D4AE0</color>
     <color name="widget_dot_taken">#C9CDD4</color>
 
+    <!-- 小组件固定主题色：强制浅色（wf_l_*）/ 强制深色（wf_d_*），不随系统夜间模式变化 -->
+    <color name="wf_l_bg">#FFFFFF</color>
+    <color name="wf_d_bg">#1C1D20</color>
+    <color name="wf_l_text_primary">#0D0D0D</color>
+    <color name="wf_d_text_primary">#F2F3F5</color>
+    <color name="wf_l_text_secondary">#8A8F99</color>
+    <color name="wf_d_text_secondary">#A5AAB2</color>
+    <color name="wf_l_divider">#F0F1F4</color>
+    <color name="wf_d_divider">#2A2C30</color>
+    <color name="wf_l_code">#1177F3</color>
+    <color name="wf_d_code">#8CC3FF</color>
+    <color name="wf_l_overdue">#E53935</color>
+    <color name="wf_d_overdue">#FF7B72</color>
+    <color name="wf_l_card_pending_start">#FFFFFF</color>
+    <color name="wf_d_card_pending_start">#181B22</color>
+    <color name="wf_l_card_pending_end">#F3F8FF</color>
+    <color name="wf_d_card_pending_end">#1A2230</color>
+    <color name="wf_l_card_pending_border">#DDE9FB</color>
+    <color name="wf_d_card_pending_border">#2A3547</color>
+    <color name="wf_l_card_overdue_start">#FFFBF4</color>
+    <color name="wf_d_card_overdue_start">#231A11</color>
+    <color name="wf_l_card_overdue_end">#FFE3C2</color>
+    <color name="wf_d_card_overdue_end">#3B2612</color>
+    <color name="wf_l_card_overdue_border">#F7D3A6</color>
+    <color name="wf_d_card_overdue_border">#5C3C1A</color>
+    <color name="wf_l_card_uncertain_start">#FDFCFF</color>
+    <color name="wf_d_card_uncertain_start">#1A1626</color>
+    <color name="wf_l_card_uncertain_end">#F1EDFF</color>
+    <color name="wf_d_card_uncertain_end">#241D3A</color>
+    <color name="wf_l_card_uncertain_border">#DDD6FE</color>
+    <color name="wf_d_card_uncertain_border">#3E3260</color>
+    <color name="wf_l_card_taken_bg">#FFFFFF</color>
+    <color name="wf_d_card_taken_bg">#181B22</color>
+    <color name="wf_l_card_taken_border">#F0F1F4</color>
+    <color name="wf_d_card_taken_border">#2A2C30</color>
+    <color name="wf_l_code_overdue">#11203F</color>
+    <color name="wf_d_code_overdue">#FFD9B3</color>
+    <color name="wf_l_code_uncertain">#4C3BA8</color>
+    <color name="wf_d_code_uncertain">#D9CFFF</color>
+    <color name="wf_l_code_taken">#8C1177F3</color>
+    <color name="wf_d_code_taken">#998CC3FF</color>
+    <color name="wf_l_dot_pending">#1177F3</color>
+    <color name="wf_d_dot_pending">#5AA0FF</color>
+    <color name="wf_l_dot_overdue">#E8590C</color>
+    <color name="wf_d_dot_overdue">#FF9A5C</color>
+    <color name="wf_l_dot_uncertain">#6D4AE0</color>
+    <color name="wf_d_dot_uncertain">#A48CFF</color>
+    <color name="wf_l_dot_taken">#C9CDD4</color>
+    <color name="wf_d_dot_taken">#4A505C</color>
+
     <color name="ic_launcher_background">#1177F3</color>
 </resources>

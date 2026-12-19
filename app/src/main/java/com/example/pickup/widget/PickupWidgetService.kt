@@ -68,40 +68,28 @@ class PickupViewsFactory(
     override fun getViewTypeCount(): Int = 4
 
     override fun getLoadingView(): RemoteViews =
-        RemoteViews(context.packageName, R.layout.widget_item_loading)
+        RemoteViews(context.packageName, loadingLayoutOf(currentWidgetStyle(context)))
 
     /** 条目类型：0=待取 1=逾期 2=疑似 3=已取；决定使用哪套 XML（文字颜色随宿主夜间模式解析，避免与卡片底色错配） */
     private fun viewTypeOf(item: PickupItem): Int = when {
-        item.status == PickupItem.STATUS_UNCERTAIN -> 2
-        item.status == PickupItem.STATUS_TAKEN -> 3
-        isOverdue(item) -> 1
-        else -> 0
+        item.status == PickupItem.STATUS_UNCERTAIN -> WIDGET_TYPE_UNCERTAIN
+        item.status == PickupItem.STATUS_TAKEN -> WIDGET_TYPE_TAKEN
+        isOverdue(item) -> WIDGET_TYPE_OVERDUE
+        else -> WIDGET_TYPE_PENDING
     }
 
     override fun getViewAt(position: Int): RemoteViews {
         if (position >= items.size) return getLoadingView()
         val item = items[position]
         val type = viewTypeOf(item)
-        val layoutRes = when (type) {
-            1 -> R.layout.widget_item_overdue
-            2 -> R.layout.widget_item_uncertain
-            3 -> R.layout.widget_item_taken
-            else -> R.layout.widget_item_pending
-        }
+        // 按（样式 × 类型）选择独立布局：卡片背景、取件码、文字、圆点颜色全部写在 XML 中
+        val layoutRes = itemLayoutOf(currentWidgetStyle(context), type)
         return RemoteViews(context.packageName, layoutRes).apply {
             setTextViewText(R.id.item_code, item.code)
             setTextViewText(R.id.item_station, item.station)
             val meta = buildMeta(item)
             setTextViewText(R.id.item_meta, meta)
             setViewVisibility(R.id.item_meta, if (meta.isBlank()) View.GONE else View.VISIBLE)
-            // 卡片配色对齐主界面：疑似紫罗兰（优先于逾期）、已取弱化白底、逾期暖橙、普通冷蓝
-            val dot = when {
-                item.status == PickupItem.STATUS_UNCERTAIN -> R.drawable.widget_dot_uncertain
-                item.status == PickupItem.STATUS_TAKEN -> R.drawable.widget_dot_taken
-                isOverdue(item) -> R.drawable.widget_dot_overdue
-                else -> R.drawable.widget_dot_pending
-            }
-            setInt(R.id.item_dot, "setBackgroundResource", dot)
             // 待取：点击标记已取；疑似：点击进入 App 确认弹窗（不直接标记已取）；已取：点击无响应
             if (item.status == PickupItem.STATUS_PENDING) {
                 setOnClickFillInIntent(R.id.item_root, Intent().apply {
@@ -148,8 +136,10 @@ class PickupViewsFactory(
         val idx = joined.indexOf(deadline.label)
         if (idx < 0) return joined
         val spannable = SpannableString(joined)
+        // 逾期红按当前样式取对应资源：跟随系统随夜间解析，强制模式用固定色
+        val overdueColorRes = overdueColorOf(currentWidgetStyle(context))
         spannable.setSpan(
-            ForegroundColorSpan(androidx.core.content.ContextCompat.getColor(context, R.color.widget_overdue)),
+            ForegroundColorSpan(context.widgetColor(overdueColorRes)),
             idx,
             idx + deadline.label.length,
             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
