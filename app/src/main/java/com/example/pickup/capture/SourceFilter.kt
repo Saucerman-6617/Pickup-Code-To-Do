@@ -8,6 +8,8 @@ package com.example.pickup.capture
  */
 object SourceFilter {
 
+    private val WHITESPACE = Regex("\\s+")
+
     /** 轻量归一化：统一三种横线 → -，全角数字 → 半角，全角空格 → 半角 */
     private fun lightNormalize(s: String): String = s
         .map { c ->
@@ -20,7 +22,7 @@ object SourceFilter {
                 else -> c
             }
         }.joinToString("")
-        .replace(Regex("\\s+"), " ")
+        .replace(WHITESPACE, " ")
         .trim()
 
     // 负面词：只拦明显非取件场景；"支付/保管费/登录/优惠"过宽，由上游解析器再细分

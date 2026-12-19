@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 4, exportSchema = false)
+@Database(entities = [PickupItem::class], version = 5, exportSchema = true)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -90,6 +90,21 @@ abstract class PickupDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v4 → v5：新增 codeNorm（trim + lowercase）列与 (codeNorm, receivedAt) 复合索引，
+         * 同码查询走索引不再全表扫描；历史数据按 LOWER(TRIM(code)) 回填。
+         */
+        private val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN codeNorm TEXT NOT NULL DEFAULT ''")
+                db.execSQL("UPDATE pickup_items SET codeNorm = LOWER(TRIM(code))")
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS index_pickup_items_codeNorm_receivedAt " +
+                        "ON pickup_items(codeNorm, receivedAt)"
+                )
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -97,7 +112,7 @@ abstract class PickupDatabase : RoomDatabase() {
                     PickupDatabase::class.java,
                     "pickup.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
                     // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
                     .build().also { instance = it }

@@ -6,12 +6,18 @@ import androidx.room.PrimaryKey
 
 @Entity(
     tableName = "pickup_items",
-    indices = [Index(value = ["dedupeKey"], unique = true)]
+    indices = [
+        Index(value = ["dedupeKey"], unique = true),
+        // 同码查询（codeNorm = LOWER(TRIM(code)) + receivedAt 区间）走复合索引
+        Index(value = ["codeNorm", "receivedAt"])
+    ]
 )
 data class PickupItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     /** 取件码，如 "16-4-0831"、"883726" */
     val code: String,
+    /** 取件码规范化值（trim + lowercase），仅用于同码查询索引，不用于展示 */
+    val codeNorm: String = "",
     /** 驿站/柜名 */
     val station: String,
     /** 货架号 / 区号 / 柜号 */
@@ -40,9 +46,6 @@ data class PickupItem(
     /** 标记为"已归档"的时间戳（用于清理计时）；null 表示未归档 */
     val archivedAt: Long? = null
 ) {
-    val isPending: Boolean get() = status == STATUS_PENDING
-    val isUncertain: Boolean get() = status == STATUS_UNCERTAIN
-
     companion object {
         const val STATUS_PENDING = 0
         const val STATUS_TAKEN = 1

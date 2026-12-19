@@ -196,9 +196,10 @@ fun isDarkTheme(context: Context, themeMode: Int): Boolean = when (themeMode) {
 }
 
 /**
- * 将 themeMode (0/1/2) 应用到 AppCompatDelegate，让系统层的
- * windowBackground / statusBarColor / DayNight 主题覆盖跟着切换。
- * 必须在 Activity.onCreate / 主题变化时调用。
+ * 将 themeMode (0/1/2) 同步给 AppCompatDelegate（影响系统/AppCompat 组件的日夜间默认值）。
+ * 说明：本项目各 Activity 继承 ComponentActivity，Compose 实际配色由显式 themeMode 参数
+ * 经 isDarkTheme 决定，状态栏图标由 configureEdgeToEdge 设置；此函数保留用于同步
+ * AppCompat 资源层（如系统弹窗/日期选择器）并保持既有行为，不要在主题切换时移除。
  */
 fun applyThemeMode(themeMode: Int) {
     val nightMode = when (themeMode) {

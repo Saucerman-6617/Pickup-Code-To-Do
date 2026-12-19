@@ -25,6 +25,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldDecorator
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -38,10 +42,14 @@ import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import com.example.pickup.R
@@ -59,7 +67,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -203,25 +210,47 @@ fun FormField(
     val ink = MaterialTheme.colorScheme.onSurface
     val inkTertiary = pickupColors().inkTertiary
     val brandBlue = MaterialTheme.colorScheme.primary
+    // 使用基于 TextFieldState 的新版输入框：其光标手柄拖拽按全文坐标计算，不会被可视区边界夹住
+    val state = rememberTextFieldState(value)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    // 本输入框最后一次上报/同步的值，用于区分“自身回显”与“外部程序化赋值”
+    val lastSynced = remember(state) { mutableStateOf(value) }
+
+    // 内部输入变化回传给外部
+    LaunchedEffect(state) {
+        snapshotFlow { state.text.toString() }.collect { text ->
+            if (text != lastSynced.value) {
+                lastSynced.value = text
+                currentOnValueChange(text)
+            }
+        }
+    }
+    // 仅当外部值不是本输入框刚上报的回显、且与当前内容不同时，才写入内部状态
+    LaunchedEffect(value) {
+        if (value != lastSynced.value && value != state.text.toString()) {
+            lastSynced.value = value
+            state.setTextAndPlaceCursorAtEnd(value)
+        }
+    }
+
     BasicTextField(
-        value = value,
-        onValueChange = onValueChange,
-        singleLine = true,
+        state = state,
         textStyle = TextStyle(fontSize = 18.sp, color = ink, fontWeight = FontWeight.Medium),
         cursorBrush = SolidColor(brandBlue),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
             imeAction = ImeAction.Next
         ),
+        lineLimits = TextFieldLineLimits.SingleLine,
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 12.dp),
-        decorationBox = { inner ->
+        decorator = TextFieldDecorator { inner ->
             Column {
                 Text(label, fontSize = 13.sp, color = inkTertiary)
                 Spacer(Modifier.height(6.dp))
                 Box {
-                    if (value.isEmpty() && placeholder.isNotEmpty()) {
+                    if (state.text.isEmpty() && placeholder.isNotEmpty()) {
                         Text(placeholder, fontSize = 18.sp, color = inkTertiary.copy(alpha = 0.7f))
                     }
                     inner()
@@ -481,7 +510,6 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
         val inkTertiary = pickupColors().inkTertiary
         val brandBlue = MaterialTheme.colorScheme.primary
-        val dangerRed = MaterialTheme.colorScheme.error
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically

@@ -46,12 +46,20 @@ fun NotificationText.Companion.from(sbn: StatusBarNotification): NotificationTex
 }
 
 /** 按可读性优先级挑一条正文来源 */
+@Suppress("DEPRECATION")
 private fun pickBestBody(n: Notification, extras: android.os.Bundle): String {
-    // 1. MessagingStyle（短信 App 常用）：拼所有消息体
-    val messages = extras.getCharSequenceArray(Notification.EXTRA_MESSAGES)
-    if (messages != null && messages.isNotEmpty()) {
-        return messages.joinToString("\n") { it?.toString().orEmpty() }
-            .takeIf { it.isNotBlank() } ?: ""
+    // 1. MessagingStyle（短信 App 常用）：EXTRA_MESSAGES 实际存放 Parcelable[]
+    //    （Notification.MessagingStyle.Message），必须用 getParcelableArray 读取，
+    //    getCharSequenceArray 会因类型不匹配返回 null 导致整条分支永不生效。
+    val rawMessages = extras.getParcelableArray(Notification.EXTRA_MESSAGES)
+    if (rawMessages != null && rawMessages.isNotEmpty()) {
+        // MessagingStyle.Message.writeToBundle 把正文写入 Bundle 的 "text" 键；
+        // 直接按 Bundle 读取，兼容 API 26+（getMessagesFromBundleArray 需 API 30，minSdk 26 不可用）
+        val joined = rawMessages
+            .mapNotNull { (it as? android.os.Bundle)?.getCharSequence("text")?.toString() }
+            .filter { it.isNotBlank() }
+            .joinToString("\n")
+        if (joined.isNotBlank()) return joined
     }
     // 2. BigText（折叠通知的完整正文）
     val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()

@@ -14,7 +14,7 @@ import com.example.pickup.data.PickupDatabase
 import com.example.pickup.data.PickupItem
 import com.example.pickup.data.WidgetConfig
 import com.example.pickup.data.deadlineBadgeText
-import com.example.pickup.data.sortPending
+import com.example.pickup.data.orderPendingFlat
 import com.example.pickup.util.DisplayText
 import com.example.pickup.util.TimeText
 
@@ -48,9 +48,14 @@ class PickupViewsFactory(
         }.toIntArray()
         items = runCatching {
             val all = PickupDatabase.get(context).pickupDao().listSync(statuses)
-            // 与主界面共用同一排序：逾期 → 24 小时内截止 → 接收时间倒序；已取条目统一排到最后
+            // 与主界面完全共用同一分节排序口径（已逾期 + 今天/昨天/更早），拍平后顺序一致；
+            // 疑似条目排在待取之后（对应主界面底部「疑似」分组），已取条目按接收时间倒序排最后。
             val (taken, active) = all.partition { it.status == PickupItem.STATUS_TAKEN }
-            sortPending(active) + taken.sortedByDescending { it.receivedAt }
+            val (uncertain, pending) = active.partition { it.status == PickupItem.STATUS_UNCERTAIN }
+            val now = System.currentTimeMillis()
+            orderPendingFlat(pending, now) +
+                uncertain.sortedByDescending { it.receivedAt } +
+                taken.sortedByDescending { it.receivedAt }
         }.getOrDefault(emptyList())
     }
 
@@ -89,9 +94,12 @@ class PickupViewsFactory(
                     androidx.core.content.ContextCompat.getColor(context, R.color.widget_code)
                 )
             }
-            setOnClickFillInIntent(R.id.item_root, Intent().apply {
-                putExtra(PickupWidgetProvider.EXTRA_ITEM_ID, item.id)
-            })
+            // 仅待取/疑似条目可点击标记已取；已取条目（开启"显示已取"后）点击无响应
+            if (item.status == PickupItem.STATUS_PENDING || item.status == PickupItem.STATUS_UNCERTAIN) {
+                setOnClickFillInIntent(R.id.item_root, Intent().apply {
+                    putExtra(PickupWidgetProvider.EXTRA_ITEM_ID, item.id)
+                })
+            }
         }
     }
 

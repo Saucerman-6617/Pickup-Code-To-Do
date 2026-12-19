@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import com.example.pickup.data.PickupRepository
 import com.example.pickup.data.WidgetConfig
+import com.example.pickup.util.runCatchingCancellable
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class PickupWidgetProvider : AppWidgetProvider() {
@@ -33,16 +35,20 @@ class PickupWidgetProvider : AppWidgetProvider() {
     }
 
     override fun onReceive(context: Context, intent: Intent) {
+        // super.onReceive 会把 APPWIDGET_OPTIONS_CHANGED 分发到 onAppWidgetOptionsChanged（已渲染），
+        // 因此这里不再重复处理该 action，避免一次变化渲染两次。
         super.onReceive(context, intent)
         when (intent.action) {
             ACTION_MARK_TAKEN -> {
                 val itemId = intent.getLongExtra(EXTRA_ITEM_ID, -1L)
                 if (itemId > 0) {
-                    // 每次都用局部作用域，任务结束即回收，避免静态/实例级 scope 长期持有不取消
+                    // 每次都用局部作用域，任务结束即回收，避免静态/实例级 scope 长期持有不取消；
+                    // 协程内必须兜住异常（含 CancellationException 透传），否则未捕获异常会崩溃进程
                     val pending = goAsync()
-                    CoroutineScope(Dispatchers.IO).launch {
+                    val appContext = context.applicationContext
+                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
                         try {
-                            PickupRepository.markTaken(context.applicationContext, itemId)
+                            runCatchingCancellable { PickupRepository.markTaken(appContext, itemId) }
                         } finally {
                             pending.finish()
                         }
@@ -51,16 +57,6 @@ class PickupWidgetProvider : AppWidgetProvider() {
             }
 
             ACTION_REFRESH -> WidgetRefresher.refresh(context.applicationContext)
-
-            AppWidgetManager.ACTION_APPWIDGET_OPTIONS_CHANGED -> {
-                val id = intent.getIntExtra(
-                    AppWidgetManager.EXTRA_APPWIDGET_ID,
-                    AppWidgetManager.INVALID_APPWIDGET_ID
-                )
-                if (id != AppWidgetManager.INVALID_APPWIDGET_ID) {
-                    WidgetRefresher.render(context.applicationContext, AppWidgetManager.getInstance(context), id)
-                }
-            }
         }
     }
 

@@ -27,8 +27,8 @@ android {
         applicationId = "com.example.pickup"
         minSdk = 26
         targetSdk = 36
-        versionCode = 17
-        versionName = "1.1.16"
+        versionCode = 18
+        versionName = "1.1.17"
     }
 
     signingConfigs {
@@ -62,6 +62,11 @@ android {
         compose = true
         buildConfig = true
     }
+}
+
+// Room schema 导出目录（exportSchema = true 时生成 JSON，便于迁移校验与后续 Migration 测试）
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
 }
 
 dependencies {

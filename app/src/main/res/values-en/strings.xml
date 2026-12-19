@@ -8,4 +8,5 @@
     <string name="widget_empty">No pending parcels\nThey appear here when a pickup notification arrives</string>
     <string name="widget_loading">Loading…</string>
     <string name="cd_refresh">Refresh</string>
+    <string name="widget_updated_at">Updated %1$s</string>
 </resources>

@@ -304,6 +304,8 @@ private fun SettingsScreen(onBack: () -> Unit) {
                     showClearItemsDialog = false
                     scope.launch {
                         PickupRepository.clearAll(context)
+                        // 清空记录后同步重置「最近采集」，避免自检页仍显示旧的采集时间
+                        AppSettings.get(context).lastCollectAt = 0L
                         context.toast("已清空取件记录")
                     }
                 })
@@ -405,14 +407,14 @@ private fun requestPinWidget(context: android.content.Context) {
         context.toast("当前桌面启动器不支持自动添加小组件")
         return
     }
-    // 用 BroadcastReceiver 接收结果也可以，但用户只需要 2 秒提示，直接启动即可
-    val success = runCatching {
+    // requestPinAppWidget 返回 Boolean 表示是否成功发起（false = 启动器拒绝/不支持），需一并判断
+    val ok = runCatching {
         am.requestPinAppWidget(provider, null, null)
-    }
-    if (success.isFailure) {
-        context.toast("创建失败，请检查是否授予创建桌面快捷方式的权限")
+    }.getOrDefault(false)
+    if (ok) {
+        context.toast("已请求添加小组件，请在系统弹窗中确认")
     } else {
-        context.toast("如果创建失败，请检查是否授予创建桌面快捷方式的权限")
+        context.toast("创建失败，请检查是否授予创建桌面快捷方式的权限")
     }
 }
 

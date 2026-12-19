@@ -63,7 +63,10 @@ object WidgetRefresher {
             )
         )
 
-        views.setTextViewText(R.id.widget_updated, "更新于 ${TimeText.clock(System.currentTimeMillis())}")
+        views.setTextViewText(
+            R.id.widget_updated,
+            context.getString(R.string.widget_updated_at, TimeText.clock(System.currentTimeMillis()))
+        )
 
         // 窄尺寸下隐藏底部更新时间，避免裁切
         val options = manager.getAppWidgetOptions(appWidgetId)

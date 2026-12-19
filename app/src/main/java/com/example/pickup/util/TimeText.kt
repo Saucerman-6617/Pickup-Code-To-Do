@@ -14,7 +14,8 @@ object TimeText {
     fun relative(at: Long, now: Long = System.currentTimeMillis()): String {
         val zone = ZoneId.systemDefault()
         val target = Instant.ofEpochMilli(at).atZone(zone)
-        val today = LocalDate.now(zone)
+        // 以传入的 now 计算「今天/昨天」，保证与 compact/测试注入的时间口径一致
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
         val diff = now - at
         return when {
             diff in 0 until 60_000L -> "刚刚"

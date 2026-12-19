@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pickup.data.AppSettings
 import com.example.pickup.parse.RuleSet
 import com.example.pickup.parse.UserRule
+import com.example.pickup.parse.UserRuleCompiler
 import com.example.pickup.parse.UserRuleStore
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
@@ -141,7 +142,8 @@ private fun RuleManageScreen(onBack: () -> Unit) {
 
             SectionLabel("内置规则", Modifier.padding(start = 22.dp, top = 18.dp))
             CardSurface(Modifier.padding(horizontal = 16.dp)) {
-                RuleSet.builtinRules().forEachIndexed { index, (id, title) ->
+                val builtin = remember { RuleSet.builtinRules() }
+        builtin.forEachIndexed { index, (id, title) ->
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -156,7 +158,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
                             modifier = Modifier.size(19.dp)
                         )
                     }
-                    if (index != RuleSet.builtinRules().lastIndex) HorizontalDivider(color = lineGray)
+                    if (index != builtin.lastIndex) HorizontalDivider(color = lineGray)
                 }
             }
             Spacer(Modifier.height(24.dp))
@@ -169,7 +171,8 @@ private fun RuleManageScreen(onBack: () -> Unit) {
             onDismiss = { showAdd = false },
             onSave = { rule ->
                 showAdd = false
-                scope.launch { store.save(rules + rule) }
+                // 以 DataStore 最新列表为准，避免组合期捕获的旧 rules 覆盖并发修改
+                scope.launch { store.save(store.current() + rule) }
             }
         )
     }
@@ -180,7 +183,9 @@ private fun RuleManageScreen(onBack: () -> Unit) {
             onDismiss = { editing = null },
             onSave = { updated ->
                 editing = null
-                scope.launch { store.save(rules.map { if (it.id == rule.id) updated else it }) }
+                scope.launch {
+                    store.save(store.current().map { if (it.id == rule.id) updated else it })
+                }
             }
         )
     }
@@ -200,7 +205,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
                 OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deleting = null })
                 PrimaryButton("删除", modifier = Modifier.weight(1f), onClick = {
                     deleting = null
-                    scope.launch { store.save(rules.filterNot { it.id == rule.id }) }
+                    scope.launch { store.save(store.current().filterNot { it.id == rule.id }) }
                 })
             }
         }
@@ -257,19 +262,28 @@ private fun RuleEditorDialog(
                     val sg = stationGroup.trim().ifBlank { null }?.toIntOrNull()
                     val drg = deadlineGroup.trim().ifBlank { null }?.toIntOrNull()
                     val dRegex = deadlineRegex.trim().ifBlank { null }
+                    val trimmedPattern = pattern.trim()
+                    val groupCount = UserRuleCompiler.groupCountOf(trimmedPattern)
                     when {
                         name.isBlank() -> error = "请填写规则名称"
-                        pattern.isBlank() -> error = "请填写匹配正则"
-                        runCatching { Regex(pattern) }.isFailure -> error = "正则表达式不合法"
+                        trimmedPattern.isBlank() -> error = "请填写匹配正则"
+                        groupCount == null -> error = "正则表达式不合法"
+                        UserRuleCompiler.isPotentiallyDangerous(trimmedPattern) ->
+                            error = "正则过于复杂或包含嵌套量词（如 (a+)+），可能导致卡顿，请简化"
                         dRegex != null && runCatching { Regex(dRegex) }.isFailure -> error = "截止时间正则不合法"
+                        dRegex != null && UserRuleCompiler.isPotentiallyDangerous(dRegex) ->
+                            error = "截止时间正则过于复杂或包含嵌套量词，请简化"
                         cg == null || cg < 1 -> error = "取件码捕获组需为大于 0 的数字"
+                        cg > groupCount -> error = "取件码捕获组超出正则分组数（共 $groupCount 组）"
                         stationGroup.isNotBlank() && sg == null -> error = "驿站捕获组需为数字"
+                        sg != null && sg !in 1..groupCount -> error = "驿站捕获组超出正则分组数（共 $groupCount 组）"
                         deadlineGroup.isNotBlank() && drg == null -> error = "截止时间捕获组需为数字"
+                        drg != null && drg !in 1..groupCount -> error = "截止时间捕获组超出正则分组数（共 $groupCount 组）"
                         else -> onSave(
                             UserRule(
                                 id = rule?.id ?: "U-${System.currentTimeMillis()}",
                                 name = name.trim(),
-                                pattern = pattern.trim(),
+                                pattern = trimmedPattern,
                                 codeGroup = cg,
                                 stationGroup = sg,
                                 deadlineRegex = dRegex,

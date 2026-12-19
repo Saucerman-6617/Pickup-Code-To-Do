@@ -84,9 +84,12 @@ object ListenerHealth {
         return AutoStart.UNKNOWN
     }
 
-    /** 跳转厂商自启动设置页，找不到时落到应用详情页 */
+    /**
+     * 跳转厂商自启动设置页，找不到时落到应用详情页。
+     * Android 11+ 包可见性限制下 resolveActivity 可能对未声明的厂商页返回 null，
+     * 因此不依赖 resolveActivity，直接尝试 startActivity，失败即尝试下一个候选。
+     */
     fun openAutoStartSettings(context: Context) {
-        val pm = context.packageManager
         val pkg = context.packageName
         val intents = arrayOf(
             // MIUI
@@ -110,10 +113,7 @@ object ListenerHealth {
         )
         for (i in intents) {
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { i.resolveActivity(pm) != null }.getOrDefault(false)) {
-                runCatching { context.startActivity(i) }
-                return
-            }
+            if (runCatching { context.startActivity(i) }.isSuccess) return
         }
         // 兜底：应用详情
         runCatching {
@@ -137,10 +137,5 @@ object ListenerHealth {
 
     fun markDisconnected() {
         // 断开时只记录状态，不清空已有数据
-    }
-
-    fun isBoundRecently(context: Context): Boolean {
-        val last = AppSettings.get(context).lastConnectedAt
-        return last > 0 && System.currentTimeMillis() - last < 24 * 60 * 60 * 1000L
     }
 }

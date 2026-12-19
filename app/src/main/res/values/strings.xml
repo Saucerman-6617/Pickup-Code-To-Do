@@ -8,4 +8,5 @@
     <string name="widget_empty">暂无待取包裹\n收到快递通知后自动出现</string>
     <string name="widget_loading">加载中…</string>
     <string name="cd_refresh">刷新</string>
+    <string name="widget_updated_at">更新于 %1$s</string>
 </resources>

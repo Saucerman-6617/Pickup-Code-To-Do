@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.pickup.capture.NotificationText
 import com.example.pickup.data.AppSettings
+import com.example.pickup.data.PickupItem
 import com.example.pickup.data.PickupRepository
 import com.example.pickup.parse.ParseResult
 import com.example.pickup.parse.PickupParser
@@ -121,43 +122,50 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
 
     val doSaveAll: suspend () -> Unit = saveAll@{
         if (parsedFields.isEmpty()) return@saveAll
-        val valid = parsedFields.filter { it.code.isNotBlank() && it.station.isNotBlank() }
+        val valid = parsedFields.filter { it.code.isNotBlank() }
+        val skipped = parsedFields.size - valid.size
         if (valid.isEmpty()) {
-            context.toast("请填写取件码与驿站名称")
+            context.toast("请填写取件码")
             return@saveAll
         }
         var inserted = 0
         var updated = 0
         var duplicate = 0
         var failed = 0
+        var handled = 0
+        val failedReasons = LinkedHashSet<String>()
         for (f in valid) {
-            // 单条隔离：某条保存异常不影响后续条目
-            val result = runCatching {
-                PickupRepository.addManual(
-                    context.applicationContext,
-                    f.code,
-                    f.station,
-                    f.cabinet,
-                    f.tail,
-                    f.courier,
-                    deadline = f.deadlineMillis
-                )
-            }.getOrDefault(PickupRepository.AddResult.Failed)
+            // 单条隔离：某条保存异常不影响后续条目（addManual 内部已捕获并返回 Failed(reason)）
+            val result = PickupRepository.addManual(
+                context.applicationContext,
+                f.code,
+                f.station,
+                f.cabinet,
+                f.tail,
+                f.courier,
+                deadline = f.deadlineMillis
+            )
             when (result) {
                 PickupRepository.AddResult.Inserted -> inserted++
                 PickupRepository.AddResult.Updated -> updated++
                 PickupRepository.AddResult.Duplicate -> duplicate++
-                PickupRepository.AddResult.Failed -> failed++
+                is PickupRepository.AddResult.AlreadyHandled -> handled++
+                is PickupRepository.AddResult.Failed -> {
+                    failed++
+                    failedReasons.add(result.reason)
+                }
             }
         }
-        // v1.1.11：区分新增 vs 更新，成功提示语按实际结果展示
+        // 区分新增 / 更新 / 已处理 / 失败，成功与失败提示均包含成功条数、重复条数与具体错误类型
         val parts = buildList {
             if (inserted > 0) add("已保存 $inserted 条")
             if (updated > 0) add("已更新 $updated 条")
             if (duplicate > 0) add("$duplicate 条已存在")
-            if (failed > 0) add("$failed 条保存失败")
+            if (handled > 0) add("$handled 条已取/已归档，未改回待取")
+            if (failed > 0) add("$failed 条保存失败（${failedReasons.joinToString("、")}）")
+            if (skipped > 0) add("$skipped 条缺少取件码未保存")
         }
-        if (failed == 0 && duplicate == 0) {
+        if (failed == 0 && duplicate == 0 && skipped == 0 && handled == 0) {
             // 全部成功：区分"已保存"还是"已更新"
             if (updated > 0 && inserted == 0) {
                 context.toast("已更新 $updated 条")
@@ -263,13 +271,8 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                                             .getOrDefault(emptyList())
                                         val results = PickupParser.parseAll(NotificationText(text, ""), rules)
                                         if (results.isEmpty()) {
-                                            val single = PickupParser.parse(NotificationText(text, ""), rules)
-                                            if (single != null) {
-                                                manualFields = single.toFields()
-                                                context.toast("已从剪贴板填入")
-                                            } else {
-                                                context.toast("未能识别，请手动填写")
-                                            }
+                                            // parseAll 为空时 parse 必然为空，直接提示手动填写（原 single 分支不可达）
+                                            context.toast("未能识别，请手动填写")
                                         } else {
                                             parsedFields.clear()
                                             results.forEach { parsedFields.add(it.toFields()) }
@@ -295,7 +298,7 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                     PrimaryButton(
                         "确认保存(${parsedFields.size})",
                         modifier = Modifier.weight(1f),
-                        enabled = parsedFields.any { it.code.isNotBlank() && it.station.isNotBlank() },
+                        enabled = parsedFields.any { it.code.isNotBlank() },
                         onClick = {
                             scope.launch { doSaveAll() }
                         }
@@ -304,10 +307,10 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
             } else {
                 PrimaryButton(
                     "保存",
-                    enabled = manualFields.code.isNotBlank() && manualFields.station.isNotBlank(),
+                    enabled = manualFields.code.isNotBlank(),
                     onClick = {
                         scope.launch {
-                            when (PickupRepository.addManual(
+                            val result = PickupRepository.addManual(
                                 context.applicationContext,
                                 manualFields.code,
                                 manualFields.station,
@@ -315,7 +318,8 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                                 manualFields.tail,
                                 manualFields.courier,
                                 deadline = manualFields.deadlineMillis
-                            )) {
+                            )
+                            when (result) {
                                 PickupRepository.AddResult.Inserted -> {
                                     context.toast("已保存")
                                     onFinish()
@@ -325,9 +329,14 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                                     onFinish()
                                 }
                                 PickupRepository.AddResult.Duplicate ->
-                                    context.toast("保存失败：已存在相同取件码，同一天内不重复保存")
-                                PickupRepository.AddResult.Failed ->
-                                    context.toast("保存失败，请稍后重试")
+                                    context.toast("保存失败：已存在相同取件码，当天内不重复保存")
+                                is PickupRepository.AddResult.AlreadyHandled -> {
+                                    val label = if (result.status == PickupItem.STATUS_TAKEN) "已取" else "已归档"
+                                    context.toast("该取件码已标记为$label，已补充信息，不会改回待取")
+                                    onFinish()
+                                }
+                                is PickupRepository.AddResult.Failed ->
+                                    context.toast("保存失败：${result.reason}")
                             }
                         }
                     }
@@ -463,6 +472,9 @@ private fun CourierField(value: String, onSelect: (String) -> Unit) {
     }
 }
 
+private val DEADLINE_DISPLAY_FORMAT: java.time.format.DateTimeFormatter =
+    java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm")
+
 /**
  * 取件截止时间选择：点击先选日期再选时间，避免手动输入格式出错。
  * 值为毫秒时间戳；null 表示未设置截止时间。
@@ -479,8 +491,7 @@ internal fun DeadlineField(value: Long?, onValueChange: (Long?) -> Unit) {
     var pickedDateMillis by remember { mutableStateOf<Long?>(null) }
 
     val display = value?.let {
-        java.time.Instant.ofEpochMilli(it).atZone(zone)
-            .format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm"))
+        java.time.Instant.ofEpochMilli(it).atZone(zone).format(DEADLINE_DISPLAY_FORMAT)
     }
 
     Row(

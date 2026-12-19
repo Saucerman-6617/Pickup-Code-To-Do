@@ -1,11 +1,15 @@
 package com.example.pickup.data
 
 import android.content.Context
+import android.database.sqlite.SQLiteConstraintException
+import android.database.sqlite.SQLiteFullException
 import com.example.pickup.capture.NotificationText
 import com.example.pickup.parse.ParseResult
 import com.example.pickup.parse.PickupParser
 import com.example.pickup.util.Hash
+import com.example.pickup.util.runCatchingCancellable
 import com.example.pickup.widget.WidgetRefresher
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -15,6 +19,9 @@ import java.util.concurrent.TimeUnit
 object PickupRepository {
 
     private val DAY = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.CHINA)
+
+    /** 跨天同码兜底合并窗口：最近 2 天（配合当天窗口共约 72 小时） */
+    private const val CROSS_DAY_FALLBACK_MS = 2L * 24 * 60 * 60 * 1000
 
     fun dao(context: Context): PickupDao = PickupDatabase.get(context).pickupDao()
 
@@ -31,8 +38,7 @@ object PickupRepository {
         if (parsed.confidence < 0.6f) return false
         val dao = dao(context)
         val zone = ZoneId.systemDefault()
-        val from = startOfDay(text.postTime, zone)
-        val to = from + TimeUnit.DAYS.toMillis(1) - 1
+        val (from, to) = dayRange(text.postTime, zone)
         val status = if (parsed.confidence >= 0.8f) {
             PickupItem.STATUS_PENDING
         } else {
@@ -40,6 +46,7 @@ object PickupRepository {
         }
         val item = PickupItem(
             code = parsed.code,
+            codeNorm = normalizedCode(parsed.code),
             station = parsed.station,
             cabinet = parsed.cabinet,
             trackingTail = parsed.trackingTail,
@@ -53,18 +60,24 @@ object PickupRepository {
             deadline = parsed.deadlineMillis
         )
         // upsertIfCodeWithin 同一 SQLite 事务内完成 find + (update if exists | insert if absent)，
-        // 消除 Repository 层 "先查后插" 的极窄竞态窗口。
-        val rowId = dao.upsertIfCodeWithin(item, from, to) { existing ->
+        // 消除 Repository 层 "先查后插" 的极窄竞态窗口；跨天兜底用于催取/重发或跨午夜重发。
+        val result = dao.upsertIfCodeWithin(
+            item = item,
+            from = from,
+            to = to,
+            fallbackFrom = from - CROSS_DAY_FALLBACK_MS,
+            reminder = parsed.isReminder
+        ) { existing ->
             mergeIfRicher(existing, parsed, text, zone)
         }
         // 无论 insert / update / skip 都刷新采集时间（skip 也是一次有效监听）
         AppSettings.get(context).lastCollectAt = System.currentTimeMillis()
-        return rowId != PickupDao.UpsertResult.Skipped
+        return result != PickupDao.UpsertResult.Skipped
     }
 
     /**
      * 同码记录合并：新解析结果逐字段补齐，驿站优先采用已知的新值。
-     * 只要合并带来任何新信息（station / tail / courier / cabinet / deadline / confidence 之一变化）
+     * 只要合并带来任何新信息（station / tail / courier / cabinet / deadline / confidence / 状态 之一变化）
      * 就返回合并结果；完全无新信息才返回 null。
      */
     internal fun mergeIfRicher(
@@ -83,7 +96,8 @@ object PickupRepository {
         confidence = parsed.confidence,
         rawHash = Hash.sha256(text.merged.trim()),
         deadline = parsed.deadlineMillis,
-        zone = zone
+        zone = zone,
+        promoteToPending = true
     )
 
     private fun mergeFieldsIfRicher(
@@ -97,45 +111,27 @@ object PickupRepository {
         confidence: Float,
         rawHash: String,
         deadline: Long?,
-        zone: ZoneId = ZoneId.systemDefault()
+        zone: ZoneId = ZoneId.systemDefault(),
+        promoteToPending: Boolean = true
     ): PickupItem? {
-        // GENERIC_STATION_WORDS：纯通用词（去掉后 ≤2 字即为 generic），
-        // 如"代收点""自提柜""驿站"等没有具体位置的站点名
-        val GENERIC_STATION_WORDS = setOf(
-            "代收点", "自提柜", "丰巢柜", "丰巢", "速递易", "云柜", "驿站", "代收",
-            "快递柜", "快递驿站", "快递代收点", "快递代收"
-        )
-        // GENERIC_COURIERS：平台/柜机品牌，不是实际承运商（丰巢≠顺丰、菜鸟≠中通）
-        val GENERIC_COURIERS = setOf("丰巢", "菜鸟", "速递易", "云柜")
-        // ADDRESS_WORDS：表示站点是地址级别（真正具体）的关键词
-        val ADDRESS_WORDS = setOf(
-            "路", "街", "大道", "西路", "东路", "南路", "北路", "号", "栋", "号楼",
-            "楼", "小区", "花园", "公寓", "城", "镇", "广场", "大厦", "商厦", "中心"
-        )
-        fun isGenericStation(name: String): Boolean {
-            if (name == PickupParser.UNKNOWN_STATION) return true
-            val stripped = GENERIC_STATION_WORDS.fold(name) { acc, w -> acc.replace(w, "") }.trim()
-            return stripped.length <= 2
-        }
-        fun hasAddressDetail(name: String): Boolean = ADDRESS_WORDS.any { name.contains(it) }
-
         // —— 合并后的值 ——
         val newCourier = courier?.takeIf { it.isNotBlank() } ?: existing.courier     // null 不覆盖
         val newTail = tail?.takeIf { it.isNotBlank() } ?: existing.trackingTail       // null 不覆盖
 
         // cabinet：新值非空且非 generic 才保留；新值没提供且旧值是 generic → 清掉
-        val newCabinetUseful = cabinet?.takeIf { it.isNotBlank() && !isGenericStation(it) }
+        val newCabinetUseful = cabinet?.takeIf { it.isNotBlank() && !PickupMergePolicy.isGenericStation(it) }
         val finalCabinet = when {
             newCabinetUseful != null -> newCabinetUseful      // 新值有用 → 覆盖
-            existing.cabinet != null && !isGenericStation(existing.cabinet) -> existing.cabinet  // 旧值有用 → 保留
+            existing.cabinet != null && !PickupMergePolicy.isGenericStation(existing.cabinet) -> existing.cabinet  // 旧值有用 → 保留
             else -> null                                      // 都没用 → null
         }
 
         // station：只有新值"更具体"才更新
-        val oldStationGeneric = isGenericStation(existing.station)
-        val oldStationAddr = hasAddressDetail(existing.station)
-        val newStationNonGeneric = station.isNotBlank() && station != PickupParser.UNKNOWN_STATION && !isGenericStation(station)
-        val newStationAddr = hasAddressDetail(station)
+        val oldStationGeneric = PickupMergePolicy.isGenericStation(existing.station)
+        val oldStationAddr = PickupMergePolicy.hasAddressDetail(existing.station)
+        val newStationNonGeneric = station.isNotBlank() && station != PickupParser.UNKNOWN_STATION &&
+            !PickupMergePolicy.isGenericStation(station)
+        val newStationAddr = PickupMergePolicy.hasAddressDetail(station)
         val shouldUpdateStation = when {
             !newStationNonGeneric -> false                                          // 新值 generic 或 UNKNOWN
             oldStationGeneric -> true                                              // 旧值 generic → 新值非 generic 覆盖
@@ -145,14 +141,21 @@ object PickupRepository {
         }
         val newStation = if (shouldUpdateStation) station else existing.station
 
-        // deadline：新值为 null → 清掉旧值（后到的干净通知没提截止 = 旧值可能是模板误解析）
-        // 新值非 null 时，取更晚的那个
+        // deadline：新值非 null 取更晚的；
+        // 新值为 null 时，仅当新来源置信度严格更高（更权威的干净消息，如脏推送后的短信）才清掉旧值，
+        // 避免后到的低信息推送/提醒把有效截止时间清空。
         val newDeadline = when {
-            deadline == null -> null
-            existing.deadline == null -> deadline
-            deadline > existing.deadline -> deadline
+            deadline != null -> if (existing.deadline == null || deadline > existing.deadline) deadline else existing.deadline
+            existing.deadline == null -> null
+            confidence > existing.confidence + 0.0001f -> null
             else -> existing.deadline
         }
+
+        // 疑似记录收到更高置信度信息后晋升为待取（保留原 receivedAt）
+        val promotedStatus = if (promoteToPending &&
+            existing.status == PickupItem.STATUS_UNCERTAIN &&
+            maxOf(existing.confidence, confidence) >= 0.8f
+        ) PickupItem.STATUS_PENDING else existing.status
 
         // —— 判断是否真的有新信息 ——
         val anyStationImproved = newStation != existing.station
@@ -161,51 +164,55 @@ object PickupRepository {
         val anyCabinetImproved = finalCabinet != existing.cabinet   // 允许"从 generic 变成 null"也是改进
         val anyDeadlineImproved = newDeadline != existing.deadline
         val anyConfidenceUp = confidence > existing.confidence + 0.0001f
+        val anyStatusPromoted = promotedStatus != existing.status
 
         // 总体信息量对比：新值信息量不能比旧值少（t21: shop 信息更少 → 拒绝合并）
-        val infoContentOf = { c: String?, s: String, ca: String?, t: String?, d: Long? ->
-            var c2 = 0
-            if (s != PickupParser.UNKNOWN_STATION && !isGenericStation(s)) c2 += 2
-            if (c != null) c2 += if (c in GENERIC_COURIERS) 1 else 2   // generic courier 1 分，具体承运商 2 分
-            if (t != null) c2 += 1
-            if (ca != null) c2 += 1
-            if (d != null) c2 += 1
-            c2
-        }
-        val oldInfo = infoContentOf(existing.courier, existing.station, existing.cabinet, existing.trackingTail, existing.deadline)
-        val newInfo = infoContentOf(newCourier, newStation, finalCabinet, newTail, newDeadline)
+        val oldInfo = PickupMergePolicy.infoScore(
+            existing.courier, existing.station, existing.cabinet, existing.trackingTail, existing.deadline
+        )
+        val newInfo = PickupMergePolicy.infoScore(newCourier, newStation, finalCabinet, newTail, newDeadline)
         if (newInfo < oldInfo) return null
 
         // 无任何可更新字段：跳过
         if (!anyStationImproved && !anyCourierImproved && !anyTailImproved &&
-            !anyCabinetImproved && !anyDeadlineImproved && !anyConfidenceUp) {
+            !anyCabinetImproved && !anyDeadlineImproved && !anyConfidenceUp && !anyStatusPromoted
+        ) {
             return null
         }
 
         return existing.copy(
             code = code,
+            codeNorm = normalizedCode(code),
             station = newStation,
             cabinet = finalCabinet,
             trackingTail = newTail,
             courier = newCourier,
             sourcePkg = sourcePkg.ifBlank { existing.sourcePkg },
+            status = promotedStatus,
             confidence = maxOf(existing.confidence, confidence),
             dedupeKey = dedupeKey(code, newStation, newTail, existing.receivedAt, zone),
             rawHash = rawHash,
-            deadline = newDeadline  // null 就保留 null（干净后到通知没提截止 → 清掉旧值）
+            deadline = newDeadline
         )
     }
 
-    /** 核心字段完整度：快递公司 / 运单尾号 / 已知驿站 各计 1 分 */
-    private fun coreCompleteness(courier: String?, tail: String?, station: String): Int =
-        (if (!courier.isNullOrBlank()) 1 else 0) +
-            (if (!tail.isNullOrBlank()) 1 else 0) +
-            (if (station.isNotBlank() && station != PickupParser.UNKNOWN_STATION) 1 else 0)
+    private fun normalizedCode(code: String): String = code.trim().lowercase()
 
-    private fun startOfDay(at: Long, zone: ZoneId): Long =
-        Instant.ofEpochMilli(at).atZone(zone).toLocalDate().atStartOfDay(zone).toInstant().toEpochMilli()
+    /** 本地日期的 [起, 止] 毫秒区间（按日历日计算，规避固定 24h 在 DST 时区的偏移） */
+    private fun dayRange(at: Long, zone: ZoneId): Pair<Long, Long> {
+        val date = Instant.ofEpochMilli(at).atZone(zone).toLocalDate()
+        val from = date.atStartOfDay(zone).toInstant().toEpochMilli()
+        val to = date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli() - 1
+        return from to to
+    }
 
-    /** 手动新增结果，用于向用户提示保存失败的具体原因 */
+    private fun failReason(e: Throwable): String = when (e) {
+        is SQLiteConstraintException -> "唯一键冲突"
+        is SQLiteFullException -> "存储空间不足"
+        else -> e.javaClass.simpleName
+    }
+
+    /** 手动新增结果，用于向用户提示保存失败的具体原因与已处理状态 */
     sealed interface AddResult {
         /** 新增成功 */
         data object Inserted : AddResult
@@ -216,8 +223,11 @@ object PickupRepository {
         /** 同码记录已存在且没有新增信息，未重复保存 */
         data object Duplicate : AddResult
 
-        /** 数据库写入失败 */
-        data object Failed : AddResult
+        /** 同码记录已处于已取或已归档状态（status 为对应状态值），不会重新变为待取 */
+        data class AlreadyHandled(val status: Int) : AddResult
+
+        /** 数据库写入失败，reason 为具体错误类型 */
+        data class Failed(val reason: String) : AddResult
     }
 
     /** 手动新增（含剪贴板导入），返回具体保存结果 */
@@ -234,14 +244,16 @@ object PickupRepository {
         val dao = dao(context)
         val zone = ZoneId.systemDefault()
         val trimmedCode = code.trim()
-        val trimmedStation = station.trim()
+        // 驿站选填：空值统一落「未知驿站」占位，保证卡片/小组件展示一致
+        val trimmedStation = station.trim().ifBlank { PickupParser.UNKNOWN_STATION }
         val trimmedCabinet = cabinet?.trim()?.ifBlank { null }
         val trimmedTail = tail?.trim()?.ifBlank { null }
         val trimmedCourier = courier?.trim()?.ifBlank { null }
-        val from = startOfDay(now, zone)
-        val to = from + TimeUnit.DAYS.toMillis(1) - 1
+        val (from, to) = dayRange(now, zone)
+        val rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation")
         val item = PickupItem(
             code = trimmedCode,
+            codeNorm = normalizedCode(trimmedCode),
             station = trimmedStation,
             cabinet = trimmedCabinet,
             trackingTail = trimmedTail,
@@ -251,11 +263,23 @@ object PickupRepository {
             status = PickupItem.STATUS_PENDING,
             confidence = 1f,
             dedupeKey = dedupeKey(trimmedCode, trimmedStation, trimmedTail, now),
-            rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+            rawHash = rawHash,
             deadline = deadline
         )
-        val result = runCatching {
-            dao.upsertIfCodeWithin(item, from, to) { existing ->
+        var handledStatus: Int? = null
+        val result = try {
+            dao.upsertIfCodeWithin(
+                item = item,
+                from = from,
+                to = to,
+                fallbackFrom = from - CROSS_DAY_FALLBACK_MS,
+                reminder = false
+            ) { existing ->
+                if (existing.status == PickupItem.STATUS_TAKEN ||
+                    existing.status == PickupItem.STATUS_ARCHIVED
+                ) {
+                    handledStatus = existing.status
+                }
                 mergeFieldsIfRicher(
                     existing = existing,
                     code = trimmedCode,
@@ -265,23 +289,29 @@ object PickupRepository {
                     courier = trimmedCourier,
                     sourcePkg = "manual",
                     confidence = 1f,
-                    rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation"),
+                    rawHash = rawHash,
                     deadline = deadline,
-                    zone = zone
+                    zone = zone,
+                    promoteToPending = true
                 )
             }
-        }.getOrNull() ?: return AddResult.Failed
-        runCatching { WidgetRefresher.refresh(context) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return AddResult.Failed(failReason(e))
+        }
+        runCatchingCancellable { WidgetRefresher.refresh(context) }
         return when (result) {
             is PickupDao.UpsertResult.Inserted -> AddResult.Inserted
-            is PickupDao.UpsertResult.Updated -> AddResult.Updated
-            PickupDao.UpsertResult.Skipped -> AddResult.Duplicate
+            is PickupDao.UpsertResult.Updated -> handledStatus?.let { AddResult.AlreadyHandled(it) } ?: AddResult.Updated
+            PickupDao.UpsertResult.Skipped -> handledStatus?.let { AddResult.AlreadyHandled(it) } ?: AddResult.Duplicate
         }
     }
 
     suspend fun markTaken(context: Context, id: Long) {
         val dao = dao(context)
-        dao.setStatusTakenNow(id, System.currentTimeMillis())
+        // 仅待取/疑似可标记已取：已取条目重复点击不会重置 takenAt，归档条目也不会被改回已取
+        dao.markTakenIfOpen(id, System.currentTimeMillis())
         WidgetRefresher.refresh(context)
     }
 
@@ -290,9 +320,9 @@ object PickupRepository {
         WidgetRefresher.refresh(context)
     }
 
-    /** 撤销状态变更：按变更前的条目快照精确还原状态与时间戳（takenAt/archivedAt） */
+    /** 撤销状态变更：仅按变更前的快照恢复状态与时间戳（takenAt/archivedAt），不覆盖业务字段 */
     suspend fun restoreSnapshot(context: Context, item: PickupItem) {
-        dao(context).update(item)
+        dao(context).restoreStatus(item.id, item.status, item.takenAt, item.archivedAt)
         WidgetRefresher.refresh(context)
     }
 
@@ -312,11 +342,17 @@ object PickupRepository {
     }
 
     suspend fun update(context: Context, item: PickupItem) {
-        // UI 编辑后 code/station/tail 可能变了，重算 dedupeKey 避免键与字段失配
+        // UI 编辑后 code/station/tail 可能变了，重算 codeNorm/dedupeKey 避免键与字段失配
+        val normalizedStation = item.station.trim().ifBlank { PickupParser.UNKNOWN_STATION }
+        val trimmedCode = item.code.trim()
         val updated = item.copy(
-            dedupeKey = dedupeKey(item.code, item.station, item.trackingTail, item.receivedAt)
+            code = trimmedCode,
+            codeNorm = normalizedCode(trimmedCode),
+            station = normalizedStation,
+            dedupeKey = dedupeKey(trimmedCode, normalizedStation, item.trackingTail, item.receivedAt)
         )
-        // updateMergingConflict 在事务内处理与既有记录 dedupeKey 相同的情况，避免唯一键冲突崩溃
+        // updateMergingConflict 在事务内处理与既有记录 dedupeKey 相同的情况（合并而非直接删除），
+        // 避免唯一键冲突崩溃与历史状态丢失
         dao(context).updateMergingConflict(updated)
         WidgetRefresher.refresh(context)
     }

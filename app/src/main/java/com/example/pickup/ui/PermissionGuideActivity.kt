@@ -95,11 +95,6 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             onDispose { }
         }
     }
-    // 自检弹窗关闭时也触发一次刷新（弹窗内手动点了刷新按钮的场景）
-    var prevShowStatus by remember { mutableStateOf(false) }
-    if (prevShowStatus != showStatus && !showStatus) refreshTick++
-    prevShowStatus = showStatus
-
     val enabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
     val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
     val bound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
@@ -156,10 +151,7 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             // 主按钮始终蓝色「去授予权限」，点开自检弹窗
             PrimaryButton(
                 "去授予权限",
-                onClick = {
-                    AppSettings.get(context).lastPermissionAskAt = System.currentTimeMillis()
-                    showStatus = true
-                }
+                onClick = { showStatus = true }
             )
             Spacer(Modifier.height(12.dp))
             if (allGranted) {
@@ -199,5 +191,9 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
     }
 
     if (showPrivacy) PrivacyPolicyDialog { showPrivacy = false }
-    if (showStatus) ListenerStatusDialog { showStatus = false }
+    // 自检弹窗关闭时触发一次刷新（弹窗内手动点了刷新按钮的场景），不在组合阶段写状态
+    if (showStatus) ListenerStatusDialog {
+        showStatus = false
+        refreshTick++
+    }
 }

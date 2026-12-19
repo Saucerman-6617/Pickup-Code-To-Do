@@ -50,16 +50,6 @@ class AppSettings private constructor(context: Context) {
         get() = sp.getLong(KEY_LAST_CONNECTED, 0L)
         set(value) = sp.edit().putLong(KEY_LAST_CONNECTED, value).apply()
 
-    var lastPermissionAskAt: Long
-        get() = sp.getLong(KEY_LAST_ASK, 0L)
-        set(value) = sp.edit().putLong(KEY_LAST_ASK, value).apply()
-
-    fun clearAll() {
-        val keep = introShown
-        sp.edit().clear().apply()
-        introShown = keep
-    }
-
     companion object {
         private const val KEY_INTRO_SHOWN = "intro_shown"
         private const val KEY_AUTO_ARCHIVE = "auto_archive"
@@ -70,7 +60,6 @@ class AppSettings private constructor(context: Context) {
         private const val KEY_OP_MODE = "op_mode"
         private const val KEY_LAST_COLLECT = "last_collect"
         private const val KEY_LAST_CONNECTED = "last_connected"
-        private const val KEY_LAST_ASK = "last_ask"
 
         @Volatile
         private var instance: AppSettings? = null

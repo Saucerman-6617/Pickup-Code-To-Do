@@ -59,11 +59,13 @@ import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.ripple
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -82,8 +84,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.DpOffset
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -98,17 +100,16 @@ import com.example.pickup.data.PickupDatabase
 import com.example.pickup.data.PickupItem
 import com.example.pickup.data.PickupRepository
 import com.example.pickup.data.deadlineBadgeText
-import com.example.pickup.data.sortPending
+import com.example.pickup.data.groupByReceivedDate
+import com.example.pickup.data.pendingSections
 import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
 import com.example.pickup.util.TimeText
-import java.time.Instant
-import java.time.LocalDate
-import java.time.ZoneId
+import com.example.pickup.widget.WidgetRefresher
 import kotlin.math.abs
-import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -150,42 +151,6 @@ class MainActivity : ComponentActivity() {
 private fun PickupItem.metaLine(): String =
     com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
 
-/** 列表分节：标题 + 该节条目 */
-private data class ItemSection(val title: String, val items: List<PickupItem>)
-
-/** 按接收时间分「今天 / 昨天 / 更早」三组，组内保持传入顺序 */
-private fun groupByDate(items: List<PickupItem>, now: Long = System.currentTimeMillis()): List<ItemSection> {
-    if (items.isEmpty()) return emptyList()
-    val zone = ZoneId.systemDefault()
-    val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
-    val labels = listOf("今天", "昨天", "更早")
-    val buckets = List(3) { mutableListOf<PickupItem>() }
-    items.forEach { item ->
-        val date = Instant.ofEpochMilli(item.receivedAt).atZone(zone).toLocalDate()
-        val index = when (date) {
-            today -> 0
-            today.minusDays(1) -> 1
-            else -> 2
-        }
-        buckets[index].add(item)
-    }
-    return buckets.mapIndexedNotNull { index, list ->
-        if (list.isEmpty()) null else ItemSection(labels[index], list)
-    }
-}
-
-/** 待取列表分节：已逾期单独置顶，其余按日期分组（组内临期优先） */
-private fun pendingSections(items: List<PickupItem>, now: Long = System.currentTimeMillis()): List<ItemSection> {
-    val (overdue, rest) = items.partition { it.deadline != null && it.deadline <= now }
-    val result = mutableListOf<ItemSection>()
-    if (overdue.isNotEmpty()) {
-        result += ItemSection("已逾期", overdue.sortedBy { it.deadline })
-    }
-    val sortedRest = sortPending(rest, now)
-    result += groupByDate(sortedRest, now)
-    return result
-}
-
 /** 分节标题：仅在存在多个分节时展示，避免单节列表出现多余标题 */
 @Composable
 private fun SectionHeader(title: String) {
@@ -200,9 +165,9 @@ private fun SectionHeader(title: String) {
 
 /** 截止时间徽章：已逾期红色，未逾期橙色；未设截止时不显示 */
 @Composable
-private fun DeadlineBadge(deadline: Long?) {
+private fun DeadlineBadge(deadline: Long?, now: Long = System.currentTimeMillis()) {
     if (deadline == null) return
-    val display = TimeText.deadline(deadline) ?: return
+    val display = TimeText.deadline(deadline, now) ?: return
     val colors = pickupColors()
     if (display.isOverdue) {
         // 逾期徽章：橙色渐变胶囊 + 深棕文字
@@ -228,7 +193,7 @@ private fun DeadlineBadge(deadline: Long?) {
     }
     Surface(shape = RoundedCornerShape(50), color = colors.orangeSoft) {
         Text(
-            text = deadlineBadgeText(deadline),
+            text = deadlineBadgeText(deadline, now),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
             color = colors.brandOrange,
@@ -243,8 +208,17 @@ private fun DeadlineBadge(deadline: Long?) {
 private fun MainScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dao = remember { PickupDatabase.get(context).pickupDao() }
-    val items by dao.observeAll().collectAsStateWithLifecycle(initialValue = emptyList())
+    // 必须 remember Flow 实例：否则每次重组都会重新创建 Flow，导致 collectAsStateWithLifecycle 反复取消/重订阅并重查全表
+    val itemsFlow = remember(dao) { dao.observeAll() }
+    val items by itemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
     val scope = rememberCoroutineScope()
+    // 时间流：每 30 秒推进一次，驱动逾期状态、截止徽章、相对时间与跨午夜分组自动刷新
+    val now by produceState(initialValue = System.currentTimeMillis()) {
+        while (true) {
+            delay(30_000)
+            value = System.currentTimeMillis()
+        }
+    }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
     var menuItemId by remember { mutableStateOf<Long?>(null) }
@@ -272,24 +246,18 @@ private fun MainScreen() {
     val swipeEnabled = opMode != OpMode.BUTTON_ONLY
     val showActionButton = opMode != OpMode.SWIPE_ONLY
 
-    val pending = items.filter { it.status == PickupItem.STATUS_PENDING }
-    val pendingGroups = pendingSections(pending)
-    val uncertain = items.filter { it.status == PickupItem.STATUS_UNCERTAIN }
-    val taken = items.filter { it.status == PickupItem.STATUS_TAKEN }
-    val archived = items.filter { it.status == PickupItem.STATUS_ARCHIVED }
+    val pending = remember(items) { items.filter { it.status == PickupItem.STATUS_PENDING } }
+    val pendingGroups = remember(pending, now) { pendingSections(pending, now) }
+    val uncertain = remember(items) { items.filter { it.status == PickupItem.STATUS_UNCERTAIN } }
+    val taken = remember(items) { items.filter { it.status == PickupItem.STATUS_TAKEN } }
+    val archived = remember(items) { items.filter { it.status == PickupItem.STATUS_ARCHIVED } }
 
     val colors = pickupColors()
     val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
     val brandOrange = colors.brandOrange
-    val cardBg = MaterialTheme.colorScheme.surface
     val pageBg = MaterialTheme.colorScheme.background
     val inkTertiary = colors.inkTertiary
-    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
-    val blueSoft = MaterialTheme.colorScheme.surfaceVariant
-    val lineGray = MaterialTheme.colorScheme.outline
-    val uncertainBg = colors.uncertainBg
-    val orangeSoft = colors.orangeSoft
 
     /** 执行状态操作，完成后展示可撤销 Snackbar，撤销时按操作前快照精确还原 */
     fun performOp(item: PickupItem, op: ItemOp) {
@@ -394,8 +362,9 @@ private fun MainScreen() {
             onRefresh = {
                 refreshing = true
                 scope.launch {
-                    dao.latestReceivedAt()
-                    kotlinx.coroutines.delay(350)
+                    // 真实刷新动作：重跑归档/清理并刷新桌面小组件（数据列表本身由 Room Flow 自动更新）
+                    runCatching { PickupRepository.runCleanup(context) }
+                    runCatching { WidgetRefresher.refresh(context) }
                     refreshing = false
                 }
             },
@@ -433,6 +402,7 @@ private fun MainScreen() {
                                 ) {
                                     PickupCard(
                                         item = item,
+                                        now = now,
                                         menuExpanded = menuItemId == item.id,
                                         onMenuOpen = { menuItemId = item.id },
                                         onMenuDismiss = { menuItemId = null },
@@ -466,6 +436,7 @@ private fun MainScreen() {
             1 -> {
                 HistoryList(
                     items = taken,
+                    now = now,
                     emptyText = "还没有已取的包裹",
                     primaryLabel = "归档",
                     onPrimary = { item -> performOp(item, ItemOp.ARCHIVE) },
@@ -491,6 +462,7 @@ private fun MainScreen() {
             else -> {
                 HistoryList(
                     items = archived,
+                    now = now,
                     emptyText = "归档中没有条目",
                     primaryLabel = null,
                     onPrimary = null,
@@ -700,8 +672,11 @@ private enum class SwipeAction(val label: String, val iconRes: Int, val op: Item
 
 /**
  * 统一滑动容器：左滑 = 推进（已取/归档），右滑 = 回退（恢复待取）。
- * 触发规则只看拖动距离（≥ 卡片宽度 35% 且 ≥ 96dp），忽略甩动速度，避免轻扫误触；
+ * 触发规则只看拖动距离（≥ max(卡片宽度 30%, 96dp)），忽略甩动速度，避免轻扫误触；
  * 未达阈值松手自动回弹，不执行任何操作。
+ *
+ * 性能：位移/背景透明度全部在 graphicsLayer（绘制阶段）读取 offsetX，
+ * 拖动过程中不触发组合阶段重组；方向仅在越过 0 时通过 derivedStateOf 通知一次。
  */
 @Composable
 private fun SwipeableItemCard(
@@ -714,9 +689,10 @@ private fun SwipeableItemCard(
     val scope = rememberCoroutineScope()
     val haptics = LocalHapticFeedback.current
     val density = LocalDensity.current
-    var offsetX by remember { mutableFloatStateOf(0f) }
+    val offsetX = remember { mutableFloatStateOf(0f) }
     val bounce = remember { Animatable(0f) }
-    var resetJob by remember { mutableStateOf<Job?>(null) }
+    // 用普通数组持有 Job，避免放入 State 引起额外重组
+    val resetJobHolder = remember { arrayOfNulls<Job>(1) }
     var cardWidthPx by remember { mutableIntStateOf(0) }
 
     val thresholdPx = with(density) {
@@ -727,38 +703,48 @@ private fun SwipeableItemCard(
     // 未配置对应方向的滑动动作时，该方向不产生位移
     val maxOffset = if (startAction != SwipeAction.NONE) cardWidthPx.toFloat() else 0f
     val minOffset = if (endAction != SwipeAction.NONE) -cardWidthPx.toFloat() else 0f
-    val draggingRight = offsetX > 0f
-    val currentAction = when {
-        draggingRight && startAction != SwipeAction.NONE -> startAction
-        !draggingRight && endAction != SwipeAction.NONE -> endAction
-        else -> SwipeAction.NONE
+    // 仅在方向变化（越过 0）时变化，不随每帧位移重组
+    val currentAction by remember {
+        derivedStateOf {
+            when {
+                offsetX.floatValue > 0f && startAction != SwipeAction.NONE -> startAction
+                offsetX.floatValue < 0f && endAction != SwipeAction.NONE -> endAction
+                else -> SwipeAction.NONE
+            }
+        }
     }
-    val progress = if (thresholdPx == 0f) 0f else (abs(offsetX) / thresholdPx).coerceIn(0f, 1f)
     val swipeBg = when (currentAction) {
         SwipeAction.MARK_TAKEN -> MaterialTheme.colorScheme.primaryContainer
         else -> MaterialTheme.colorScheme.surfaceContainerHighest
     }
+    // 背景方向：startAction/endAction 互不相同，无需读取 offsetX 即可判定
+    val hintIsRight = currentAction != SwipeAction.NONE && currentAction == startAction
+    val hintAction = if (hintIsRight) startAction else endAction
 
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .onSizeChanged { cardWidthPx = it.width }
     ) {
-        // 滑动背景：随拖动进度渐显，越过阈值后完全不透明
-        if (currentAction != SwipeAction.NONE && progress > 0.02f) {
+        // 滑动背景：仅在方向确定时组合；透明度在绘制阶段随拖动进度渐显
+        if (currentAction != SwipeAction.NONE) {
             Box(
                 modifier = Modifier
                     .matchParentSize()
                     .clip(RoundedCornerShape(20.dp))
-                    .background(swipeBg.copy(alpha = 0.35f + 0.65f * progress))
+                    .background(swipeBg)
+                    .graphicsLayer {
+                        val progress = if (thresholdPx <= 0f) 0f else (abs(offsetX.floatValue) / thresholdPx).coerceIn(0f, 1f)
+                        alpha = (0.35f + 0.65f * progress).coerceIn(0f, 1f)
+                    }
             ) {
-                if (draggingRight) {
+                if (hintIsRight) {
                     Box(Modifier.align(Alignment.CenterStart).padding(start = 22.dp)) {
-                        SwipeActionHint(startAction, iconFirst = true)
+                        SwipeActionHint(hintAction, iconFirst = true)
                     }
                 } else {
                     Box(Modifier.align(Alignment.CenterEnd).padding(end = 22.dp)) {
-                        SwipeActionHint(endAction, iconFirst = false)
+                        SwipeActionHint(hintAction, iconFirst = false)
                     }
                 }
             }
@@ -766,20 +752,21 @@ private fun SwipeableItemCard(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .offset { IntOffset(offsetX.roundToInt(), 0) }
+                .graphicsLayer { translationX = offsetX.floatValue }
                 .then(
                     // 仅按钮模式下关闭拖动手势
                     if (!enabled) Modifier else Modifier.draggable(
                         orientation = Orientation.Horizontal,
                         state = rememberDraggableState { delta ->
-                            resetJob?.cancel()
-                            offsetX = (offsetX + delta).coerceIn(minOffset, maxOffset)
+                            resetJobHolder[0]?.cancel()
+                            offsetX.floatValue = (offsetX.floatValue + delta).coerceIn(minOffset, maxOffset)
                         },
                         onDragStopped = {
                             // 仅按距离判定，速度不参与，避免轻扫误触
+                            val cur = offsetX.floatValue
                             val action = when {
-                                offsetX >= thresholdPx && startAction != SwipeAction.NONE -> startAction
-                                offsetX <= -thresholdPx && endAction != SwipeAction.NONE -> endAction
+                                cur >= thresholdPx && startAction != SwipeAction.NONE -> startAction
+                                cur <= -thresholdPx && endAction != SwipeAction.NONE -> endAction
                                 else -> SwipeAction.NONE
                             }
                             if (action != SwipeAction.NONE) {
@@ -787,11 +774,10 @@ private fun SwipeableItemCard(
                                 onAction(action)
                             }
                             // 松手后统一回弹到原位，不回弹会卡在中间
-                            val from = offsetX
-                            resetJob = scope.launch {
-                                bounce.snapTo(from)
+                            resetJobHolder[0] = scope.launch {
+                                bounce.snapTo(cur)
                                 bounce.animateTo(0f, tween(durationMillis = 180)) {
-                                    offsetX = value
+                                    offsetX.floatValue = value
                                 }
                             }
                         }
@@ -834,6 +820,7 @@ private fun SwipeActionHint(action: SwipeAction, iconFirst: Boolean) {
 @Composable
 private fun PickupCard(
     item: PickupItem,
+    now: Long = System.currentTimeMillis(),
     menuExpanded: Boolean,
     onMenuOpen: () -> Unit,
     onMenuDismiss: () -> Unit,
@@ -846,16 +833,10 @@ private fun PickupCard(
     val colors = pickupColors()
     val brandBlue = MaterialTheme.colorScheme.primary
     val inkTertiary = colors.inkTertiary
-    val overdue = item.deadline != null && item.deadline <= System.currentTimeMillis()
-    // 快递公司缺失时用占位文案补齐，保证底部信息条内容结构一致
-    val info = item.metaLine().let { text ->
-        when {
-            !item.courier.isNullOrBlank() -> text
-            text.isBlank() -> "未知快递公司"
-            else -> "$text · 未知快递公司"
-        }
-    }
-    val timeLabel = TimeText.compact(item.receivedAt)
+    val overdue = item.deadline != null && item.deadline <= now
+    // 快递公司缺失时的「未知快递公司」占位已下沉到 DisplayText.meta 首项，与小组件共用同一文案与顺序
+    val info = item.metaLine()
+    val timeLabel = TimeText.compact(item.receivedAt, now)
     val shape = RoundedCornerShape(20.dp)
     // 强调色：逾期暖橙（加深版，保证浅橙底上对比）、普通冷蓝，结构一致只换色相
     val accent = if (overdue) colors.overdueAccent else brandBlue
@@ -971,7 +952,7 @@ private fun PickupCard(
                     )
                     if (item.deadline != null) {
                         Spacer(Modifier.width(8.dp))
-                        DeadlineBadge(item.deadline)
+                        DeadlineBadge(item.deadline, now)
                     }
                     Spacer(Modifier.width(10.dp))
                     Text(
@@ -990,6 +971,7 @@ private fun PickupCard(
 @Composable
 private fun HistoryList(
     items: List<PickupItem>,
+    now: Long = System.currentTimeMillis(),
     emptyText: String,
     primaryLabel: String?,
     onPrimary: ((PickupItem) -> Unit)?,
@@ -1014,7 +996,7 @@ private fun HistoryList(
         }
         return
     }
-    val sections = groupByDate(items)
+    val sections = groupByReceivedDate(items, now)
     val showHeaders = sections.size > 1
     LazyColumn(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
@@ -1096,7 +1078,7 @@ private fun HistoryList(
                                 }
                                 Spacer(Modifier.height(2.dp))
                                 val info = item.metaLine()
-                                val timeLabel = TimeText.compact(item.receivedAt)
+                                val timeLabel = TimeText.compact(item.receivedAt, now)
                                 Column(Modifier.padding(end = 12.dp)) {
                                     Row(verticalAlignment = Alignment.CenterVertically) {
                                         Text(
@@ -1447,7 +1429,7 @@ private fun EditItemDialog(
             PrimaryButton(
                 "保存",
                 modifier = Modifier.weight(1f),
-                enabled = code.isNotBlank() && station.isNotBlank(),
+                enabled = code.isNotBlank(),
                 onClick = {
                     onSave(
                         item.copy(

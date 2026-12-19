@@ -812,23 +812,6 @@ class PickupParserCasesTest {
             dedupeKey = "k", rawHash = "h",
             deadline = laterDeadline
         )
-        // 新通知解析出更早的 deadline
-        val parsedWithEarlier = PickupItem(
-            code = "57276710",
-            station = "昆嵛新城6号楼",  // station 更具体，保证 merge 返回非 null
-            courier = null,
-            sourcePkg = "com.example.app",
-            receivedAt = baseTime,
-            status = PickupItem.STATUS_PENDING,
-            confidence = 0.88f,
-            dedupeKey = "k", rawHash = "h",
-            deadline = earlierDeadline
-        )
-        // 构造一个 ParseResult 壳走 mergeIfRicher
-        // 直接用 PickupRepository.mergeIfRicher 需要 ParseResult，这里测纯逻辑：先看 merge 是否返回 null
-        // 因为 station 更具体，应合并（非 null）且保留较晚的 deadline
-        val pickups = listOf(existing, parsedWithEarlier)
-        // 用 PickupRepository 的内部 mergeFieldsIfRicher 不容易直接调用，改为 parse + 构造更方便：
         val sms = NotificationText(
             "【丰巢】您的包裹已到【昆嵛新城6号楼】丰巢柜，取件码57276710，超48小时将计费。",
             postTime = baseTime
@@ -1243,10 +1226,9 @@ class PickupParserCasesTest {
         // station 被更新为具体地址
         assertTrue("station 应更新为具体地址: ${merged.station}",
             merged.station.contains("枫林西路") || merged.station.contains("中联公寓"))
-        // courier 保留旧值（旧值是具体的中通，新值如果也是具体的才覆盖）
-        // 注意：smsParsed.courier 可能是 "菜鸟"（generic），旧值是 "中通"（specific），
-        // mergeFieldsIfRicher 里 courier 是 "null 不覆盖"，如果新值非 null 就覆盖
-        // 所以这里验证旧值中通是否保留——取决于 extractCourier 对这条短信的解析
+        // 新短信没有尾号 → 旧尾号必须保留（null 不覆盖）；courier 至少保留旧的具体值或采用新值，不能为 null
+        assertEquals("7876", merged.trackingTail)
+        assertNotNull("合并后 courier 不应丢失", merged.courier)
     }
 
     /**
