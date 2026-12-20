@@ -1,5 +1,6 @@
 package com.example.pickup
 
+import com.example.pickup.parse.DeadlineKind
 import com.example.pickup.parse.DeadlineParser
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -11,7 +12,8 @@ import java.time.LocalDateTime
 import java.time.ZoneId
 
 /**
- * 截止时间解析：时间候选必须与「截止线索」关联，到达/送达时间不得被当作截止时间。
+ * 时间解析：区分 HARD（超时收费/到期/逾期退回）与 SOFT（门店营业/建议取件），
+ * 到达/配送预计时间不得被当作截止时间。
  */
 class DeadlineParserTest {
 
@@ -20,9 +22,39 @@ class DeadlineParserTest {
     private val baseTime: Long = baseLdt.atZone(zone).toInstant().toEpochMilli()
 
     @Test
-    fun absoluteDateTime_arrivalBeforeDeadline_picksDeadline() {
-        // 到达时间 11-29 10:30 在前，截止时间 12-05 18:00 在后（"请于…前"）
+    fun storeClosing_beforePickup_isSoftNotHard() {
+        // 门店 21 点关门：「请21:00前凭取件码来取」没有超时/收费/退回，只能是 SOFT
+        val hit = DeadlineParser.analyze("请21:00前凭取件码666来取", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 21:00", hit.text)
+        assertFalse(hit.overdue)
+        assertNull(DeadlineParser.parse("请21:00前凭取件码666来取", baseTime, zone))
+    }
+
+    @Test
+    fun storeClosing_afterTime_isStillNotOverdue() {
+        // 21:30 收到同一短信：SOFT 不应判定已逾期
+        val late = LocalDateTime.of(2026, 11, 30, 21, 30).atZone(zone).toInstant().toEpochMilli()
+        val hit = DeadlineParser.analyze("请21:00前凭取件码666来取", late, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertFalse(hit.overdue)
+    }
+
+    @Test
+    fun absoluteDateTime_arrivalBeforeDeadline_isSoft() {
         val text = "【中通】您的快递于2026-11-29 10:30到达望京驿站，请于2026-12-05 18:00前取件"
+        val hit = DeadlineParser.analyze(text, baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-12-05 18:00", hit.text)
+        assertFalse(hit.overdue)
+    }
+
+    @Test
+    fun sameSoftTime_withFeeWording_becomesHard() {
+        val text = "请于2026-12-05 18:00前取件，超时收费"
         val r = DeadlineParser.parse(text, baseTime, zone)
         assertNotNull(r)
         assertEquals("2026-12-05 18:00", r!!.first)
@@ -30,35 +62,27 @@ class DeadlineParserTest {
     }
 
     @Test
-    fun todayArrival_withDeadlineClock_picksDeadlineClock() {
-        // 今日 10:30 已到达，截止是今日 19:00
+    fun todayArrival_withStoreClock_isSoft() {
         val text = "您的包裹今日10:30已到达望京驿站，请于19:00前取件"
-        val r = DeadlineParser.parse(text, baseTime, zone)
-        assertNotNull(r)
-        assertEquals("2026-11-30 19:00", r!!.first)
-        assertFalse(r.second)
+        val hit = DeadlineParser.analyze(text, baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 19:00", hit.text)
     }
 
     @Test
-    fun todayArrival_withTomorrowEveningDeadline_picksTomorrow() {
+    fun todayArrival_withTomorrowEvening_isSoft() {
         val text = "您的快递已于今日10:30到达，请于明晚20点前取件"
-        val r = DeadlineParser.parse(text, baseTime, zone)
-        assertNotNull(r)
-        assertEquals("2026-12-01 20:00", r!!.first)
+        val hit = DeadlineParser.analyze(text, baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-12-01 20:00", hit.text)
     }
 
     @Test
     fun arrivalWithoutCue_isNotDeadline() {
         val text = "【中通快递】您的快递已到达2026-11-29 10:30望京SOHO菜鸟驿站，请凭16-4-0831取件"
-        assertNull(DeadlineParser.parse(text, baseTime, zone))
-    }
-
-    @Test
-    fun earlierDeadlineClock_afterArrivalTime_picksLaterClock() {
-        val text = "10:30已到达，请于19:00前取件"
-        val r = DeadlineParser.parse(text, baseTime, zone)
-        assertNotNull(r)
-        assertEquals("2026-11-30 19:00", r!!.first)
+        assertNull(DeadlineParser.analyze(text, baseTime, zone))
     }
 
     @Test
@@ -70,7 +94,7 @@ class DeadlineParserTest {
     }
 
     @Test
-    fun freeStorageDuration_notSuppressedByFeeDuration() {
+    fun freeStorageDuration_isHard() {
         val text = "会员专享:您有1件包裹享7天免费保管,非会员超时按0.5元/12小时计费。"
         val r = DeadlineParser.parse(text, baseTime, zone)
         assertNotNull(r)
@@ -78,8 +102,7 @@ class DeadlineParserTest {
     }
 
     @Test
-    fun durationWithoutCue_stillWorksForReminderText() {
-        // 无明确 cue 但存在时长（FC-07 既有行为）：取最大时长
+    fun feeDurationWithCue_isHard() {
         val r = DeadlineParser.parse("请尽快领取,超24小时将计费", baseTime, zone)
         assertNotNull(r)
         assertEquals("2026-12-01 15:00", r!!.first)
@@ -87,8 +110,121 @@ class DeadlineParserTest {
 
     @Test
     fun earlyDeliveryDuration_isNotDeadline() {
-        val r = DeadlineParser.parse("包裹已提前1天送达，请凭取件码3-3-4-7876及时取件", baseTime, zone)
+        val r = DeadlineParser.analyze("包裹已提前1天送达，请凭取件码3-3-4-7876及时取件", baseTime, zone)
         assertNull(r)
+    }
+
+    @Test
+    fun deliveryEstimateDuration_isNotDeadline() {
+        assertNull(DeadlineParser.analyze("预计2小时内送达", baseTime, zone))
+        assertNull(DeadlineParser.analyze("预计3天内发货", baseTime, zone))
+    }
+
+    @Test
+    fun durationWithInnerCueNoFee_isSoft() {
+        val hit = DeadlineParser.analyze("24小时内取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-12-01 15:00", hit.text)
+        assertNull(DeadlineParser.parse("24小时内取件", baseTime, zone))
+    }
+
+    @Test
+    fun businessHourRange_usesClosingTime_notOpening() {
+        // 10:00 收到：若把开门 9:00 当截止会立刻逾期；正确应为 SOFT 关门 21:00
+        val ten = LocalDateTime.of(2026, 11, 30, 10, 0).atZone(zone).toInstant().toEpochMilli()
+        val hit = DeadlineParser.analyze("请在营业时间（9:00-21:00）内取件", ten, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 21:00", hit.text)
+        assertFalse(hit.overdue)
+    }
+
+    @Test
+    fun businessHourRange_withExplicitBefore_picksClosingTime() {
+        val text = "营业时间 9:00-21:00，请于21:00前取件"
+        val hit = DeadlineParser.analyze(text, baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 21:00", hit.text)
+    }
+
+    @Test
+    fun pointHourWithoutDateWord_isParsed() {
+        val hit = DeadlineParser.analyze("请于20点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 20:00", hit.text)
+    }
+
+    @Test
+    fun tonightTwelve_isNextDayMidnight() {
+        val hit = DeadlineParser.analyze("今晚12点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals("2026-12-01 00:00", hit!!.text)
+    }
+
+    @Test
+    fun hour24_isNextDayMidnight() {
+        val hit = DeadlineParser.analyze("请于24点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals("2026-12-01 00:00", hit!!.text)
+    }
+
+    @Test
+    fun chineseNumeralHour_isParsed() {
+        val hit = DeadlineParser.analyze("请于今晚八点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 20:00", hit.text)
+    }
+
+    @Test
+    fun monthDayWithoutYear_rollsToNextYear() {
+        val hit = DeadlineParser.analyze("请于1月3日18点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals("2027-01-03 18:00", hit!!.text)
+    }
+
+    @Test
+    fun monthDayWithoutYear_sameYearFuture() {
+        val hit = DeadlineParser.analyze("请于12月25日18点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals("2026-12-25 18:00", hit!!.text)
+    }
+
+    @Test
+    fun absDateWithHour_noMinute_notDegradedToEndOfDay() {
+        val hit = DeadlineParser.analyze("2026年12月25日18点前到期", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.HARD, hit!!.kind)
+        assertEquals("2026-12-25 18:00", hit.text)
+    }
+
+    @Test
+    fun suffixCueDate_isHard() {
+        val hit = DeadlineParser.analyze("12月25日23:59截止", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.HARD, hit!!.kind)
+        assertEquals("2026-12-25 23:59", hit.text)
+    }
+
+    @Test
+    fun suffixCueClock_isHard() {
+        val hit = DeadlineParser.analyze("21:00到期", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.HARD, hit!!.kind)
+        assertEquals("2026-11-30 21:00", hit.text)
+    }
+
+    @Test
+    fun bareClockJustAfterMidnight_rollsToNextDay() {
+        val late = LocalDateTime.of(2026, 11, 30, 23, 50).atZone(zone).toInstant().toEpochMilli()
+        val hit = DeadlineParser.analyze("00:30到期", late, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.HARD, hit!!.kind)
+        assertEquals("2026-12-01 00:30", hit.text)
+        assertFalse(hit.overdue)
     }
 
     @Test

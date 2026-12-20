@@ -31,7 +31,9 @@ object PickupRepository {
      */
     fun dedupeKey(code: String, station: String, tail: String?, at: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val day = DAY.format(Instant.ofEpochMilli(at).atZone(zone))
-        return Hash.sha256("${code.trim().lowercase()}|${station.trim()}|${tail.orEmpty()}|$day")
+        // 去重时忽略横线差异：1-2-3456 与 123456 视为同一码（展示仍保留原格式）
+        val codeKey = code.trim().lowercase().replace('-', ' ').replace('–', ' ').replace('—', ' ').replace(" ", "")
+        return Hash.sha256("$codeKey|${station.trim()}|${tail.orEmpty()}|$day")
     }
 
     suspend fun insertIfAbsent(context: Context, parsed: ParseResult, text: NotificationText): Boolean {
@@ -57,7 +59,8 @@ object PickupRepository {
             confidence = parsed.confidence,
             dedupeKey = dedupeKey(parsed.code, parsed.station, parsed.trackingTail, text.postTime),
             rawHash = Hash.sha256(text.merged.trim()),
-            deadline = parsed.deadlineMillis
+            deadline = parsed.deadlineMillis,
+            pickupHint = parsed.pickupHintMillis
         )
         // upsertIfCodeWithin 同一 SQLite 事务内完成 find + (update if exists | insert if absent)，
         // 消除 Repository 层 "先查后插" 的极窄竞态窗口；跨天兜底用于催取/重发或跨午夜重发。
@@ -96,6 +99,7 @@ object PickupRepository {
         confidence = parsed.confidence,
         rawHash = Hash.sha256(text.merged.trim()),
         deadline = parsed.deadlineMillis,
+        pickupHint = parsed.pickupHintMillis,
         zone = zone,
         promoteToPending = true
     )
@@ -111,6 +115,7 @@ object PickupRepository {
         confidence: Float,
         rawHash: String,
         deadline: Long?,
+        pickupHint: Long? = null,
         zone: ZoneId = ZoneId.systemDefault(),
         promoteToPending: Boolean = true
     ): PickupItem? {
@@ -151,6 +156,13 @@ object PickupRepository {
             else -> existing.deadline
         }
 
+        // 软提示：硬截止存在时不保留；否则新值优先，其次沿用旧值
+        val newPickupHint = when {
+            newDeadline != null -> null
+            pickupHint != null -> pickupHint
+            else -> existing.pickupHint
+        }
+
         // 疑似记录收到更高置信度信息后晋升为待取（保留原 receivedAt）
         val promotedStatus = if (promoteToPending &&
             existing.status == PickupItem.STATUS_UNCERTAIN &&
@@ -163,19 +175,24 @@ object PickupRepository {
         val anyTailImproved = newTail != existing.trackingTail
         val anyCabinetImproved = finalCabinet != existing.cabinet   // 允许"从 generic 变成 null"也是改进
         val anyDeadlineImproved = newDeadline != existing.deadline
+        val anyPickupHintImproved = newPickupHint != existing.pickupHint
         val anyConfidenceUp = confidence > existing.confidence + 0.0001f
         val anyStatusPromoted = promotedStatus != existing.status
 
         // 总体信息量对比：新值信息量不能比旧值少（t21: shop 信息更少 → 拒绝合并）
         val oldInfo = PickupMergePolicy.infoScore(
-            existing.courier, existing.station, existing.cabinet, existing.trackingTail, existing.deadline
+            existing.courier, existing.station, existing.cabinet, existing.trackingTail,
+            existing.deadline, existing.pickupHint
         )
-        val newInfo = PickupMergePolicy.infoScore(newCourier, newStation, finalCabinet, newTail, newDeadline)
+        val newInfo = PickupMergePolicy.infoScore(
+            newCourier, newStation, finalCabinet, newTail, newDeadline, newPickupHint
+        )
         if (newInfo < oldInfo) return null
 
         // 无任何可更新字段：跳过
         if (!anyStationImproved && !anyCourierImproved && !anyTailImproved &&
-            !anyCabinetImproved && !anyDeadlineImproved && !anyConfidenceUp && !anyStatusPromoted
+            !anyCabinetImproved && !anyDeadlineImproved && !anyPickupHintImproved &&
+            !anyConfidenceUp && !anyStatusPromoted
         ) {
             return null
         }
@@ -192,7 +209,8 @@ object PickupRepository {
             confidence = maxOf(existing.confidence, confidence),
             dedupeKey = dedupeKey(code, newStation, newTail, existing.receivedAt, zone),
             rawHash = rawHash,
-            deadline = newDeadline
+            deadline = newDeadline,
+            pickupHint = newPickupHint
         )
     }
 
@@ -291,6 +309,7 @@ object PickupRepository {
                     confidence = 1f,
                     rawHash = rawHash,
                     deadline = deadline,
+                    pickupHint = null,
                     zone = zone,
                     promoteToPending = true
                 )

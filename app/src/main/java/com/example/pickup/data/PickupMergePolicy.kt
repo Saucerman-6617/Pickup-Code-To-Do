@@ -47,14 +47,21 @@ object PickupMergePolicy {
         else -> 0
     }
 
-    /** 信息量打分：站点具体 +2、具体承运商 +2（通用品牌 +1）、尾号/柜号/截止各 +1 */
-    fun infoScore(courier: String?, station: String, cabinet: String?, tail: String?, deadline: Long?): Int {
+    /** 信息量打分：站点具体 +2、具体承运商 +2（通用品牌 +1）、尾号/柜号/截止（或软提示）各 +1 */
+    fun infoScore(
+        courier: String?,
+        station: String,
+        cabinet: String?,
+        tail: String?,
+        deadline: Long?,
+        pickupHint: Long? = null
+    ): Int {
         var s = 0
         if (station != PickupParser.UNKNOWN_STATION && !isGenericStation(station)) s += 2
         if (courier != null) s += if (isGenericCourier(courier)) 1 else 2
         if (tail != null) s += 1
         if (cabinet != null) s += 1
-        if (deadline != null) s += 1
+        if (deadline != null || pickupHint != null) s += 1
         return s
     }
 }

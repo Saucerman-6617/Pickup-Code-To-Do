@@ -44,6 +44,8 @@ class PickupParserCasesTest {
         val tail: String? = null,
         val confidence: Char? = null, // H / M / L
         val deadline: String? = null,
+        /** 软提示时间（门店营业/建议取件，不参与逾期） */
+        val hint: String? = null,
         val overdue: Boolean? = null,
         val reminder: Boolean? = null,
         val fraud: Boolean = false
@@ -68,9 +70,9 @@ class PickupParserCasesTest {
         Case("FC-08", "【中邮速递易】包裹已放入小区南门速递易柜,取件码 8-2-309,免费保管至明晚20点,请及时取件。",
             true, listOf("8-2-309"), station = "速递易", confidence = 'H', deadline = "2026-12-01 20:00"),
         Case("FC-09", "【菜鸟智能柜】您的菜鸟包裹已到南航5号教学楼负一层菜鸟驿站5号柜,取件码41-4-2012,请于19:00前尽早取。",
-            true, listOf("41-4-2012"), courier = "菜鸟", station = "南航", confidence = 'H', deadline = "2026-11-30 19:00"),
+            true, listOf("41-4-2012"), courier = "菜鸟", station = "南航", confidence = 'H', hint = "2026-11-30 19:00"),
         Case("FC-10", "【云柜】尊敬的客户,您的韵达快件已存入云柜(取件码:660913),柜址:1栋2单元大堂,24小时内免费。",
-            true, listOf("660913"), courier = "韵达", station = "1栋2单元", confidence = 'H', deadline = "2026-12-01"),
+            true, listOf("660913"), courier = "韵达", station = "1栋2单元", confidence = 'H', hint = "2026-12-01"),
         Case("FC-11", "【丰巢】您有2件包裹已入柜,取件码分别为『57276710』和『384920』,请至60号楼东丰巢柜一并取出哦~",
             true, listOf("57276710", "384920"), station = "60号楼", confidence = 'H'),
         Case("FC-12", "【丰巢】提示:您于昨日存入的包裹取件码57276710已超时,已产生滞留费用0.5元,请尽快取件。",
@@ -78,7 +80,7 @@ class PickupParserCasesTest {
 
         // —— 三、菜鸟驿站 / 连锁驿站 ——
         Case("ST-01", "【菜鸟驿站】您有1个包裹到明故宫校区大学生活动中心菜鸟驿站,请41-4-2012在19:00前尽早取。",
-            true, listOf("41-4-2012"), courier = "菜鸟", station = "明故宫", confidence = 'H', deadline = "2026-11-30 19:00"),
+            true, listOf("41-4-2012"), courier = "菜鸟", station = "明故宫", confidence = 'H', hint = "2026-11-30 19:00"),
         Case("ST-02", "【菜鸟驿站】您的包裹已到站,凭60-5-2899到杭州西湖蒋村花园晴川街4号店取件。",
             true, listOf("60-5-2899"), courier = "菜鸟", station = "4号店", confidence = 'H'),
         Case("ST-03", "【妈妈驿站】取货码3-6-159,您有圆通快递包裹,已到王楼东大桥往西200米兽医旁妈妈驿站。",
@@ -88,13 +90,13 @@ class PickupParserCasesTest {
         Case("ST-05", "【欢猫驿站】您的韵达快递包裹已到王楼东大桥,桥南头往西200米,请凭7-5-954取件。",
             true, listOf("7-5-954"), courier = "韵达", station = "王楼东大桥", confidence = 'H'),
         Case("ST-06", "【菜鸟驿站】您有3件待取:60-5-2899、60-5-2901、60-5-2903,请于明晚8点前凭码领取,电138xxxx1111。",
-            true, listOf("60-5-2899", "60-5-2901", "60-5-2903"), courier = "菜鸟", station = "菜鸟驿站", confidence = 'H', deadline = "2026-12-01 20:00"),
+            true, listOf("60-5-2899", "60-5-2901", "60-5-2903"), courier = "菜鸟", station = "菜鸟驿站", confidence = 'H', hint = "2026-12-01 20:00"),
         Case("ST-07", "【菜鸟驿站】提醒:取件码60-5-2899的快件今日20点到期,逾期退回,请尽快领取。",
             null, listOf("60-5-2899"), courier = "菜鸟", station = "菜鸟驿站", confidence = 'M', reminder = true, deadline = "2026-11-30 20:00"),
         Case("ST-08", "【XX驿站】您的快递已到站,取件码A1-2345,共1件,位于XX路XX号,3日内未取将退回,电138xxxx2222。",
             true, listOf("A1-2345"), station = "XX路", confidence = 'H', deadline = "2026-12-03"),
         Case("ST-09", "【菜鸟驿站】尊敬的用户,你的快递已经到达,请于20:00前凭 8-3-110 取件,详询0571-88888888。",
-            true, listOf("8-3-110"), courier = "菜鸟", station = "菜鸟驿站", confidence = 'H', deadline = "2026-11-30 20:00"),
+            true, listOf("8-3-110"), courier = "菜鸟", station = "菜鸟驿站", confidence = 'H', hint = "2026-11-30 20:00"),
         Case("ST-10", "【菜鸟驿站】您有包裹已到XX小区15号楼菜鸟驿站,请凭取件码 6-8-5021 及时取件 🧡 记得带走包装哦~",
             true, listOf("6-8-5021"), courier = "菜鸟", station = "菜鸟驿站", confidence = 'H'),
 
@@ -102,7 +104,7 @@ class PickupParserCasesTest {
         Case("PT-01", "【快递超市】您的快递已到达,请凭300173到昆嵛新城南门立健药店对面,兔喜快递超市来取,电话156xxxxxxxx。",
             true, listOf("300173"), station = "兔喜快递超市", confidence = 'H'),
         Case("PT-02", "【中通快递】您好,我是中通快递,快件编号102已为您放在晴雨超市,请24小时内领取快件,有问题请联系177xxxxxxxx!",
-            true, listOf("102"), courier = "中通", station = "晴雨超市", confidence = 'M', deadline = "2026-12-01"),
+            true, listOf("102"), courier = "中通", station = "晴雨超市", confidence = 'M', hint = "2026-12-01"),
         Case("PT-03", "【包裹侠】您的快递4304020252858.编号25.已放在昆俞新城门口的五龙超市请及时来取,有问题请联系132xxxxxxxx。",
             true, listOf("25"), station = "五龙超市", tail = "4304020252858", confidence = 'M'),
         Case("PT-04", "【中国邮政】您的快递9899085567404由昆嵛新城南门对面兔喜快递超市于6月30日代收,请速取。揽投员xx电话157xxxxxxxx。",
@@ -114,7 +116,7 @@ class PickupParserCasesTest {
         Case("EX-01", "【顺丰速运】您的快件已到达收方城市,派件员李师傅(180xxxx)将尽快送达,请保持电话畅通。",
             false),
         Case("EX-02", "【京东物流】您的订单已到达京东便利店自提点,取货码 9-88-6,请于3日内到XX小区北门京东便利店领取。",
-            true, listOf("9-88-6"), courier = "京东", station = "京东便利店", confidence = 'H', deadline = "2026-12-03"),
+            true, listOf("9-88-6"), courier = "京东", station = "京东便利店", confidence = 'H', hint = "2026-12-03"),
         Case("EX-03", "【邮政EMS】您的邮件9737881122445已投递至XX邮政支局自取,凭身份证及取件码 556677 领取,网点电话010-12345678。",
             true, listOf("556677"), courier = "邮政", station = "邮政支局", tail = "9737881122445", confidence = 'H'),
         Case("EX-04", "【中通快递】凭3-5-5200到王楼兔喜取尾号6996包裹。",
@@ -138,7 +140,7 @@ class PickupParserCasesTest {
         Case("CX-02", "[丰巢]取件码【57276710】运单尾号【5636】,超时产生费用,如有问题:400-000-0000",
             true, listOf("57276710"), station = "丰巢", tail = "5636", confidence = 'H'),
         Case("CX-03", "【丰巢】<br/>您的快递已入柜<br/>取件码：<br/>384920<br/>请于2026-12-05 18:00:00前<br/>至星雨华府6号楼西丰巢柜取件。",
-            true, listOf("384920"), station = "星雨华府", confidence = 'H', deadline = "2026-12-05 18:00"),
+            true, listOf("384920"), station = "星雨华府", confidence = 'H', hint = "2026-12-05 18:00"),
         Case("CX-04", "【XX驿站】您的快递已到,取件码1-1-1,件数1,位于XX路XX号XX小区XX栋XX单元楼下超市隔壁菜鸟驿站旁边红色门头店。",
             true, listOf("1-1-1"), station = "菜鸟驿站", confidence = 'H'),
         Case("CX-05", "【诈骗样本·丰巣】凭取件码68953562至丰巣柜领取,运单后六位563648,超时产生费用,如有问题:177xxxx/182xxxx。",
@@ -230,6 +232,11 @@ class PickupParserCasesTest {
             }
             c.deadline?.let {
                 expect(first.deadline?.startsWith(it) == true, "$tag 截止时间应以 '$it' 开头(实际 ${first.deadline})")
+                expect(first.pickupHint == null, "$tag 硬截止时不应再有软提示(实际 ${first.pickupHint})")
+            }
+            c.hint?.let {
+                expect(first.pickupHint?.startsWith(it) == true, "$tag 软提示应以 '$it' 开头(实际 ${first.pickupHint})")
+                expect(first.deadline == null, "$tag 软提示不应写入硬截止(实际 ${first.deadline})")
             }
             c.overdue?.let { eq(it, first.overdue, "$tag 逾期标记") }
             c.reminder?.let { eq(it, first.isReminder, "$tag 提醒标记") }
@@ -1423,5 +1430,98 @@ class PickupParserCasesTest {
         // 验证其 dedupeKey 与 genericShop 和 dirtyApp 都不同
         assertNotEquals(keys[0], keys[1])  // genericShop vs smsFull
         assertNotEquals(keys[1], keys[2])  // smsFull vs dirtyApp
+    }
+
+    // —— 时间分级与解析漏洞修复回归 ——
+
+    /** 用户原始例子：门店 21 点关门，短码 666 应被解析，且只产生 SOFT 提示，不设硬截止 */
+    @Test
+    fun t67_storeClosingShortCode666_parsedAsSoftHint() {
+        val parsed = PickupParser.parseAll(
+            NotificationText("【菜鸟驿站】请21:00前凭取件码666来取", postTime = baseTime),
+            zone = zone
+        )
+        assertEquals(1, parsed.size)
+        val r = parsed.first()
+        assertEquals("666", r.code)
+        assertNull("门店关门时间不应写入硬截止", r.deadlineMillis)
+        assertNull(r.deadline)
+        assertFalse(r.overdue)
+        assertNotNull("应保留软提示时间", r.pickupHintMillis)
+        assertTrue("软提示应为 21:00，实际 ${r.pickupHint}", r.pickupHint?.startsWith("2026-11-30 21:00") == true)
+    }
+
+    /** 显式短码无位置词但有取件语境（取件码是 / 来取等）应放行 */
+    @Test
+    fun t68_shortCodeWithShiLabelAccepted() {
+        val r = PickupParser.parse(NotificationText("【菜鸟驿站】取件码是666，请来取", postTime = baseTime))!!
+        assertEquals("666", r.code)
+    }
+
+    /** 括号包裹的 4 位码应能通过（旧逻辑死分支） */
+    @Test
+    fun t69_bracketShortCodeAcceptedWithContext() {
+        val r = PickupParser.parse(NotificationText("【菜鸟驿站】取件码【1234】请及时取件", postTime = baseTime))!!
+        assertEquals("1234", r.code)
+    }
+
+    /** 带横线手机号、IP 形态数字不应被当成取件码 */
+    @Test
+    fun t70_dashedPhoneAndIpLikeRejected() {
+        assertTrue(PickupParser.parseAll(NotificationText("您的联系电话 138-1234-5678 已登记", postTime = baseTime)).isEmpty())
+        assertTrue(PickupParser.parseAll(NotificationText("服务器地址 192-168-1-1 请勿取件", postTime = baseTime)).isEmpty())
+    }
+
+    /** 「昨日」「到期」不再把正常取件短信降级为疑似 */
+    @Test
+    fun t71_yesterdayAndDaoQiDoNotDowngradeConfidence() {
+        val a = PickupParser.parse(
+            NotificationText("【菜鸟驿站】您的包裹昨日已到站，取件码3-6-159，请到店取件", postTime = baseTime)
+        )!!
+        assertTrue("昨日到达不应降级：${a.confidence}", a.confidence >= 0.8f)
+        assertFalse(a.isReminder)
+        val b = PickupParser.parse(
+            NotificationText("【菜鸟驿站】包裹已到，取件码3-6-159，请在到期前取件", postTime = baseTime)
+        )!!
+        assertTrue("到期前取件不应降级：${b.confidence}", b.confidence >= 0.8f)
+        assertFalse(b.isReminder)
+    }
+
+    /** 多码各自有独立软提示时间：互不串值 */
+    @Test
+    fun t72_multiCodeDistinctSoftHints() {
+        val results = PickupParser.parseAll(
+            NotificationText("【菜鸟驿站】取件码1-2-1001请于18:00前取，取件码1-2-1002请于20:00前取", postTime = baseTime),
+            zone = zone
+        )
+        assertEquals(setOf("1-2-1001", "1-2-1002"), results.map { it.code }.toSet())
+        val a = results.first { it.code == "1-2-1001" }
+        val b = results.first { it.code == "1-2-1002" }
+        assertEquals("2026-11-30 18:00", a.pickupHint)
+        assertEquals("2026-11-30 20:00", b.pickupHint)
+        assertNull(a.deadlineMillis)
+        assertNull(b.deadlineMillis)
+    }
+
+    /** 机柜短信无收费字样：只作 SOFT，不自动把机柜当 HARD；出现明确收费字样才是 HARD */
+    @Test
+    fun t73_lockerWithoutFeeIsSoft_withFeeIsHard() {
+        val soft = PickupParser.parse(
+            NotificationText(
+                "【丰巢】您的包裹已入柜，取件码57276710，请于20:00前取件",
+                postTime = baseTime
+            ), zone = zone
+        )!!
+        assertNull("无收费字样不应设硬截止", soft.deadlineMillis)
+        assertEquals("2026-11-30 20:00", soft.pickupHint)
+
+        val hard = PickupParser.parse(
+            NotificationText(
+                "【丰巢】您的包裹已入柜，取件码57276710，请于20:00前取件，超时收费",
+                postTime = baseTime
+            ), zone = zone
+        )!!
+        assertEquals("2026-11-30 20:00", hard.deadline)
+        assertNull(hard.pickupHintMillis)
     }
 }

@@ -40,6 +40,8 @@ data class PickupItem(
     val rawHash: String,
     /** 取件截止时间毫秒（自动识别或手动录入）；null 表示未设截止 */
     val deadline: Long? = null,
+    /** 软提示时间毫秒（门店营业/建议取件时间，不参与逾期判定）；null 表示无提示 */
+    val pickupHint: Long? = null,
     val note: String? = null,
     /** 标记为"已取"的时间戳（用于归档计时）；null 表示未取 */
     val takenAt: Long? = null,

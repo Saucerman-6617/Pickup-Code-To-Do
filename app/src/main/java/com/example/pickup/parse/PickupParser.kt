@@ -69,7 +69,7 @@ object PickupParser {
      * 命中示例：`取件码 1-2-3456`、`提取码: 465358`、`提货码3469—5217`
      */
     private val CODE_LABEL_REGEX = Regex(
-        """(取件码|取货码|取件密码|取件码为|取货密码|取件编号|提取码|自提码|取件号|提货码)\s*(?:分别为)?\s*[：:]?\s*[『【\[(（#]?[\-–—]?\s*([A-Za-z0-9][A-Za-z0-9\-–—]{1,19})"""
+        """(?:取件码|取货码|取件密码|取货密码|取件编号|提取码|自提码|取件号|提货码|取货号)\s*(?:分别为|分别|为|是)?\s*[：:]?\s*[『【\[(（#]?[\-–—]?\s*([A-Za-z0-9][A-Za-z0-9\-–—]{1,19})"""
     )
 
     /**
@@ -166,14 +166,21 @@ object PickupParser {
 
     private val PHONE_REGEX = Regex("""^1[3-9]\d{9}$""")               // 大陆手机号 — 不是取件码
     private val PHONE_DASH_REGEX = Regex("""^(?:400|800)-\d{3}-\d{4}$""") // 400/800 客服电话 — 不是取件码
+    private val MOBILE_DASH_REGEX = Regex("""^1[3-9]\d[-–—]\d{3,4}[-–—]\d{4}$""") // 带横线手机号 — 不是取件码
+    private val DASH_SPLIT_REGEX = Regex("""[-–—]""")
     private val DATE_CODE_REGEX = Regex("""^\d{4}-\d{1,2}-\d{1,2}$""")     // 日期串 — 不是取件码
 
-    /** 取件码位置线索（超市/驿站/代收/丰巢/店/柜…），用于短码（2~5 位）歧义消除 */
+    /** 取件码位置线索（驿站/柜机等明确地点词），用于无标签短码（2~5 位）歧义消除 */
     private val LOCATION_HINT =
-        Regex("超市|驿站|代收|菜鸟|丰巢|速递易|云柜|便利店|小卖部|门卫|店|柜|自提|熊猫|代收点")
+        Regex("超市|驿站|代收|菜鸟|丰巢|速递易|云柜|便利店|小卖部|门卫|快递柜|自提|熊猫|快递点|服务点|服务站|取件点")
+
+    /** 取件语境（凭码 / 取件动作 / 包裹词等）：显式短码只需满足其一即可放行 */
+    private val PICKUP_CONTEXT = Regex(
+        """凭|来取|领取|取件(?!码)|取货|自提|代收|包裹|快件|快递|驿站|代收点|超市|便利店|小卖部|门卫|快递柜|丰巢|速递易|云柜|熊猫|门|店|柜"""
+    )
 
     /** 强催取/超时提醒 — 取件码可信度降级为中置信（0.74 封顶） */
-    private val REMINDER_STRONG = Regex("昨日|已超时|即将超过|已产生滞留|到期")
+    private val REMINDER_STRONG = Regex("已超时|即将超过|即将超时|即将过期|已产生滞留|已到期|已逾期|逾期未取|到期未取|提醒\\s*[:：]")
     /** 弱提醒标记（只记录 isReminder，不降级置信度） */
     private val REMINDER_LIGHT = Regex("重发提醒|若已取请忽略")
 
@@ -266,13 +273,14 @@ object PickupParser {
         // 正文缺失或提不出结果时再回退到合并文本。
         val detail = if (hasBody) bodyText else s
 
-        // 截止时间：先尝试用户规则 hint，失败再用正文兜底，最后回退合并文本
-        // 每个码独立从其所在窗口里优先提取自己的截止时间（支持多码场景下每个码有不同截止）
-        val globalDeadline = extractDeadlineFromRules(s, userRules)?.let {
+        // 时间：先尝试用户规则 hint，失败再用正文兜底，最后回退合并文本
+        // 每个码独立从其所在窗口里优先提取自己的时间（支持多码场景下每个码有不同截止）
+        val globalRuleHit = extractDeadlineFromRules(s, userRules)?.let {
             DeadlineParser.parseHint(it, t.postTime, zone)
-        } ?: DeadlineParser.parse(detail, t.postTime, zone)
-            ?: if (hasBody) DeadlineParser.parse(s, t.postTime, zone) else null
-        val globalDeadlineMillis = globalDeadline?.third
+        }?.let { DeadlineHit(DeadlineKind.HARD, it.first, it.third, it.second) }
+        val globalHit = globalRuleHit
+            ?: DeadlineParser.analyze(detail, t.postTime, zone)
+            ?: if (hasBody) DeadlineParser.analyze(s, t.postTime, zone) else null
 
         val stationFromText = findStation(detail) ?: if (hasBody) findStation(s) else null
         val station: String = stationFromText ?: UNKNOWN_STATION
@@ -288,18 +296,45 @@ object PickupParser {
         val reminder = strongReminder || REMINDER_LIGHT.containsMatchIn(s)
         val multiCode = effectiveCandidates.size > 1
 
-        return effectiveCandidates.map { c ->
+        return effectiveCandidates.mapIndexed { idx, c ->
             // **多码场景独立字段**：deadline / tail / courier 从码位置窗口优先提取，避免多个码共享第一个值
             val codeStart = c.start + codeStartShift
             val windowBefore = maxOf(0, codeStart - 200)
             val windowAfter = minOf(s.length, codeStart + 400)
             val codeWindow = s.substring(windowBefore, windowAfter)
 
-            // deadline：码附近窗口优先；无则回退到全局 deadline
-            val perCodeDeadline = extractDeadlineFromRules(codeWindow, userRules)?.let {
+            // 时间：码附近窗口优先（多码时按相邻码切段，优先取本码之后的表述，减少跨码串值）
+            val segmentAfter: String
+            val segmentBefore: String
+            if (multiCode) {
+                val nextStart = if (idx + 1 < effectiveCandidates.size) {
+                    effectiveCandidates[idx + 1].start + codeStartShift
+                } else s.length
+                val afterTo = maxOf(codeStart, minOf(s.length, nextStart, codeStart + 400))
+                segmentAfter = s.substring(codeStart, afterTo)
+                val prevEnd = if (idx > 0) {
+                    effectiveCandidates[idx - 1].start + codeStartShift + effectiveCandidates[idx - 1].code.length
+                } else 0
+                val beforeFrom = if (idx == 0) {
+                    maxOf(0, codeStart - 200)
+                } else {
+                    maxOf(0, minOf(codeStart, maxOf(prevEnd, codeStart - 60)))
+                }
+                segmentBefore = s.substring(beforeFrom, codeStart)
+            } else {
+                segmentAfter = codeWindow
+                segmentBefore = ""
+            }
+            val ruleHint = c.ruleId?.let { id ->
+                extractDeadlineFromRules(codeWindow, userRules, onlyRuleId = id)
+            }
+            val ruleHit = ruleHint?.let {
                 DeadlineParser.parseHint(it, t.postTime, zone)
-            } ?: DeadlineParser.parse(codeWindow, t.postTime, zone)
-            val effectiveDeadline = perCodeDeadline ?: globalDeadline
+            }?.let { DeadlineHit(DeadlineKind.HARD, it.first, it.third, it.second) }
+            val perCodeHit = ruleHit
+                ?: DeadlineParser.analyze(segmentAfter, t.postTime, zone)
+                ?: if (multiCode) DeadlineParser.analyze(segmentBefore, t.postTime, zone) else null
+            val effectiveHit = perCodeHit ?: globalHit
 
             // tail：从码前 200 字里找，取最近出现的
             val beforeTailWindow = s.substring(windowBefore, maxOf(windowBefore, codeStart))
@@ -340,9 +375,11 @@ object PickupParser {
                 courier = courier,
                 confidence = score.coerceIn(0f, 1f),
                 ruleId = c.ruleId,
-                deadline = effectiveDeadline?.first,
-                deadlineMillis = effectiveDeadline?.third,
-                overdue = effectiveDeadline?.second == true,
+                deadline = effectiveHit?.takeIf { it.kind == DeadlineKind.HARD }?.text,
+                deadlineMillis = effectiveHit?.takeIf { it.kind == DeadlineKind.HARD }?.millis,
+                overdue = effectiveHit?.let { it.kind == DeadlineKind.HARD && it.overdue } == true,
+                pickupHint = effectiveHit?.takeIf { it.kind == DeadlineKind.SOFT }?.text,
+                pickupHintMillis = effectiveHit?.takeIf { it.kind == DeadlineKind.SOFT }?.millis,
                 isReminder = reminder
             )
         }
@@ -408,7 +445,12 @@ object PickupParser {
         while (i < s.length) {
             val high = s[i]
             if (Character.isHighSurrogate(high) && i + 1 < s.length && Character.isLowSurrogate(s[i + 1])) {
-                // Surrogate pair = 非 BMP 字符 = emoji / CJK 扩展等，移除
+                // 非 BMP 字符：保留 CJK 扩展区生僻汉字，移除 emoji 等符号
+                val cp = Character.toCodePoint(high, s[i + 1])
+                val isCjkExt = cp in 0x20000..0x3FFFF || cp in 0x2F800..0x2FA1F
+                if (isCjkExt) {
+                    sb.append(high).append(s[i + 1])
+                }
                 i += 2
                 continue
             }
@@ -433,10 +475,15 @@ object PickupParser {
 
     // —————————— 候选取码 ——————————
 
-    /** 从用户自定义规则中提取截止时间 hint；找不到返回 null，由 DeadlineParser 对整条短信兜底 */
-    private fun extractDeadlineFromRules(s: String, userRules: List<UserRule>): String? {
+    /** 从用户自定义规则中提取截止时间 hint；onlyRuleId 非空时只取命中该码的规则 */
+    private fun extractDeadlineFromRules(
+        s: String,
+        userRules: List<UserRule>,
+        onlyRuleId: String? = null
+    ): String? {
         if (userRules.isEmpty() || s.length > UserRuleCompiler.MAX_RULE_TEXT_LENGTH) return null
-        for (rule in userRules) {
+        val candidates = if (onlyRuleId != null) userRules.filter { it.id == onlyRuleId } else userRules
+        for (rule in candidates) {
             val compiled = UserRuleCompiler.compile(rule) ?: continue
             // 1. 独立 deadlineRegex 优先
             compiled.deadlineRegex?.find(s)?.groupValues?.getOrNull(1)
@@ -496,14 +543,15 @@ object PickupParser {
         }
 
         CODE_LABEL_REGEX.findAll(s).forEach {
-            add(Candidate(it.groupValues[2], it.range.first, labeled = true, base = 0.85f, ruleId = "R02"))
+            add(Candidate(it.groupValues[1], it.range.first, labeled = true, base = 0.85f, ruleId = "R02"))
         }
         PING_REGEX.findAll(s).forEach {
             add(Candidate(it.groupValues[1], it.range.first, labeled = true, base = 0.85f, ruleId = "R04", ping = true))
         }
         BRACKET_CODE_REGEX.findAll(s).forEach {
             val code = it.groupValues.getOrNull(1)?.takeIf { v -> v.isNotEmpty() } ?: it.groupValues[2]
-            add(Candidate(code, it.range.first, labeled = false, base = 0.8f, ruleId = "R03"))
+            // 括号/## 包裹视为显式短码信号（配合取件语境可放行 4~5 位码）
+            add(Candidate(code, it.range.first, labeled = true, base = 0.8f, ruleId = "R03"))
         }
         BIANHAO_REGEX.findAll(s).forEach {
             add(Candidate(it.groupValues[1], it.range.first, labeled = false, base = 0.62f, ruleId = "B01"))
@@ -546,30 +594,52 @@ object PickupParser {
         if (!code.any { it.isDigit() }) return false          // 纯字母码无效（CX-12）
         if (PHONE_REGEX.matches(code)) return false           // 疑似手机号（BC-03）
         if (PHONE_DASH_REGEX.matches(code)) return false      // 400/800 客服电话（CX-02）
+        if (MOBILE_DASH_REGEX.matches(code)) return false     // 带横线手机号
+        if (looksLikeIp(code)) return false                   // 192-168-1-1 这类 IP 形态
         if (DATE_CODE_REGEX.matches(code)) return false       // 日期串不作为码
         if (!CODE_PATTERN.matches(code)) return false
-        if (code in trackingVals && !labeled) return false    // 裸命中运单号则排除
+        // 运单尾号/裸命中运单号排除（如「运单尾号【5636】」即使带括号也不能当取件码）
+        if (code in trackingVals && (!labeled || isTailMention(s, code))) return false
         if (code.all { it.isDigit() }) {
-            // 短码（2~5 位）需强上下文，否则视为截断/噪声（BC-02）：
-            //  - 用户自定义规则显式命中：直接信任（用户已明确配置该正则与捕获组）
-            //  - 显式标签命中（labeled=true，如"取件码57962"）：**必须同时有位置线索**，避免模板伪码
+            // 短码（2~5 位）需上下文，否则视为截断/噪声（BC-02）：
+            //  - 用户自定义规则显式命中：直接信任
+            //  - 显式标签命中（取件码/括号包裹等 labeled=true）：有取件语境（凭/取/包裹/驿站/柜/店等）即可放行
             //  - 凭…取（PING_REGEX）或 显式编号标签 + 位置线索：接受
-            //  - 裸数字（无标签）且有位置线索：也接受（菜鸟驿站常在正文只裸写"请凭1234取"）
+            //  - 裸数字（无标签）需位置线索：接受（如正文只裸写"请凭1234取"）
             if (fromUserRule) return true
             val hint = hasLocationHint(s)
+            val context = hasPickupContext(s)
             val bi = labeledByBianhao(s, code)
             return when (code.length) {
                 in 6..20 -> true
-                // 关键收紧：labeled 也必须有 hint，防止"取件码12345"这种模板伪码混进待取
-                in 2..5 -> (labeled && hint) || (hint && (ping || bi))
+                in 2..5 -> (labeled && (hint || context || bi)) || (hint && (ping || bi))
                 else -> false
             }
         }
         return true
     }
 
-    /** 检查文本是否含位置线索词（用于短码歧义消除） */
+    /** 该码是否被「尾号/尾数/运单」等运单语境直接标注（避免把括号运单尾号当取件码） */
+    private fun isTailMention(s: String, code: String): Boolean {
+        val escaped = Regex.escape(code)
+        return Regex(
+            """(?:尾号|尾数|运单尾号|单号后\s*\d+\s*位)\s*(?:为|是)?\s*[『【\[(（#]?\s*$escaped"""
+        ).containsMatchIn(s)
+    }
+
+    /** 检查文本是否含位置线索词（用于无标签短码歧义消除） */
     private fun hasLocationHint(s: String): Boolean = LOCATION_HINT.containsMatchIn(s)
+
+    /** 检查文本是否含取件语境（显式标签短码放行条件） */
+    private fun hasPickupContext(s: String): Boolean = PICKUP_CONTEXT.containsMatchIn(s)
+
+    /** 形如 a-b-c-d 且每段都是 0..255 的数字 → 视为 IP 形态噪声 */
+    private fun looksLikeIp(code: String): Boolean {
+        val parts = code.split(DASH_SPLIT_REGEX)
+        if (parts.size != 4) return false
+        if (parts.any { it.isEmpty() || it.length > 3 || !it.all { c -> c.isDigit() } }) return false
+        return parts.all { (it.toIntOrNull() ?: 256) in 0..255 }
+    }
 
     /** 检查文本是否存在「编号:code」显式标签 — 替代 regex.escape 硬编码到 BIANHAO_REGEX 的方案 */
     private fun labeledByBianhao(s: String, code: String): Boolean =

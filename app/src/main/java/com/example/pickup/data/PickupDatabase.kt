@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 5, exportSchema = true)
+@Database(entities = [PickupItem::class], version = 6, exportSchema = true)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -105,6 +105,15 @@ abstract class PickupDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v5 → v6：新增 pickupHint 列（软提示时间：门店营业/建议取件时间，不参与逾期判定）。
+         */
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN pickupHint INTEGER")
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -112,7 +121,7 @@ abstract class PickupDatabase : RoomDatabase() {
                     PickupDatabase::class.java,
                     "pickup.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
                     // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
                     .build().also { instance = it }

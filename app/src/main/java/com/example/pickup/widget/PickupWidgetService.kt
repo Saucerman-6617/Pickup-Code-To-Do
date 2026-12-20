@@ -126,8 +126,13 @@ class PickupViewsFactory(
         val parts = buildList<String> {
             if (head.isNotBlank()) add(head)
             // 已取条目不再展示截止时间，与主界面已取/归档列表保持一致
-            if (item.status != PickupItem.STATUS_TAKEN) {
-                item.deadline?.let { add(deadlineBadgeText(it)) }
+            if (item.status != PickupItem.STATUS_TAKEN && item.status != PickupItem.STATUS_ARCHIVED) {
+                if (item.deadline != null) {
+                    add(deadlineBadgeText(item.deadline))
+                } else {
+                    // 软提示（门店营业/建议取件）：中性文案，与主界面信息条一致，不参与逾期
+                    TimeText.pickupHint(item.pickupHint)?.let { add(it) }
+                }
             }
             add(relative)
         }

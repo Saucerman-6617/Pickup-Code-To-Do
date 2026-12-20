@@ -61,6 +61,24 @@ object TimeText {
     )
 
     /**
+     * 软提示时间（门店营业/建议取件时间）展示：
+     * 当天只显示时刻，跨天带月日，格式统一为「HH:mm」或「MM-dd HH:mm」。
+     * 不参与逾期判定，不作为 null 之外的状态返回。
+     */
+    fun pickupHintTime(hintMillis: Long?, now: Long = System.currentTimeMillis()): String? {
+        if (hintMillis == null) return null
+        val zone = ZoneId.systemDefault()
+        val target = Instant.ofEpochMilli(hintMillis).atZone(zone)
+        val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        val time = clock.format(target)
+        return if (target.toLocalDate() == today) time else "${monthDayOnly.format(target)} $time"
+    }
+
+    /** 软提示统一文案：「HH:mm 前可取」/「MM-dd HH:mm 前可取」，主界面与小组件共用 */
+    fun pickupHint(hintMillis: Long?, now: Long = System.currentTimeMillis()): String? =
+        pickupHintTime(hintMillis, now)?.let { "$it 前可取" }
+
+    /**
      * 取件截止时间展示。
      * - null 表示未设截止，返回 null（调用方跳过）
      * - 否则返回结构化 DeadlineDisplay，UI 层按 isOverdue 渲染颜色。

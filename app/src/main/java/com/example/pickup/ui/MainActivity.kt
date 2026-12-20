@@ -170,9 +170,19 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-/** 列表辅助信息：快递公司 / 柜号 / 运单尾号，统一走 DisplayText，保证与小组件一致 */
-private fun PickupItem.metaLine(): String =
-    com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
+/**
+ * 列表辅助信息：快递公司 / 柜号 / 运单尾号，统一走 DisplayText，保证与小组件一致。
+ * 存在软提示时间（门店营业/建议取件）且无硬截止时，以中性样式追加「… 前可取」。
+ */
+private fun PickupItem.metaLine(now: Long = System.currentTimeMillis()): String {
+    val base = com.example.pickup.util.DisplayText.meta(station, cabinet, trackingTail, courier)
+    val hint = if (deadline == null &&
+        status != PickupItem.STATUS_TAKEN && status != PickupItem.STATUS_ARCHIVED
+    ) {
+        com.example.pickup.util.TimeText.pickupHint(pickupHint, now)
+    } else null
+    return if (hint != null) "$base · $hint" else base
+}
 
 /** 分节标题：仅在存在多个分节时展示，避免单节列表出现多余标题 */
 @Composable
@@ -951,7 +961,7 @@ private fun PickupCard(
     // 疑似卡片始终使用紫罗兰色系，不参与逾期卡片配色
     val overdue = !uncertain && item.deadline != null && item.deadline <= now
     // 快递公司缺失时的「未知快递公司」占位已下沉到 DisplayText.meta 首项，与小组件共用同一文案与顺序
-    val info = item.metaLine()
+    val info = item.metaLine(now)
     val timeLabel = TimeText.compact(item.receivedAt, now)
     val shape = RoundedCornerShape(20.dp)
     // 三套色相共用同一副骨架：普通冷蓝 / 逾期暖橙 / 疑似紫罗兰，只切换颜色与按钮文案
@@ -1533,6 +1543,14 @@ private fun UncertainDialog(
                         value = deadlineDisplay.timeText + if (deadlineDisplay.isOverdue) "（已逾期）" else "",
                         valueColor = if (deadlineDisplay.isOverdue) colors.overdueAccent else ink
                     )
+                } else {
+                    TimeText.pickupHintTime(item.pickupHint, now)?.let { hintTime ->
+                        UncertainDetailRow(
+                            label = "可取",
+                            value = "$hintTime 前",
+                            valueColor = ink
+                        )
+                    }
                 }
                 UncertainDetailRow("接收", TimeText.relative(item.receivedAt, now))
                 Spacer(Modifier.height(16.dp))

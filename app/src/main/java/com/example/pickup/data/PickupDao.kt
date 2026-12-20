@@ -80,6 +80,11 @@ interface PickupDao {
                 trackingTail = item.trackingTail ?: conflict.trackingTail,
                 courier = item.courier ?: conflict.courier,
                 deadline = listOfNotNull(item.deadline, conflict.deadline).maxOrNull(),
+                pickupHint = if (item.deadline != null || conflict.deadline != null) {
+                    null
+                } else {
+                    item.pickupHint ?: conflict.pickupHint
+                },
                 note = item.note ?: conflict.note,
                 confidence = maxOf(item.confidence, conflict.confidence),
                 dedupeKey = mergedKey
@@ -94,6 +99,11 @@ interface PickupDao {
                 trackingTail = item.trackingTail ?: conflict.trackingTail,
                 courier = item.courier ?: conflict.courier,
                 deadline = listOfNotNull(item.deadline, conflict.deadline).maxOrNull(),
+                pickupHint = if (item.deadline != null || conflict.deadline != null) {
+                    null
+                } else {
+                    item.pickupHint ?: conflict.pickupHint
+                },
                 note = item.note ?: conflict.note,
                 confidence = maxOf(item.confidence, conflict.confidence),
                 dedupeKey = mergedKey
