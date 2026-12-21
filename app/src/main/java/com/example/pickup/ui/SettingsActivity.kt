@@ -255,7 +255,11 @@ private fun SettingsScreen(onBack: () -> Unit) {
                 RowDivider()
                 IconSettingRow(painterResource(R.drawable.ic_code), "源代码", trailingChevron = true) {
                     val url = "https://github.com/Saucerman-6617/Pickup-Code-To-Do"
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+                        )
+                    }.onFailure { context.toast("未找到可打开链接的应用") }
                 }
                 RowDivider()
                 IconSettingRow(painterResource(R.drawable.ic_agreement), "开源许可证", trailingChevron = true) { showLicense = true }

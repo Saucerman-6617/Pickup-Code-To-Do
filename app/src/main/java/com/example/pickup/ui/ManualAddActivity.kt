@@ -58,6 +58,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pickup.capture.NotificationText
 import com.example.pickup.data.AppSettings
 import com.example.pickup.data.PickupItem
@@ -89,18 +92,72 @@ private fun ParseResult.toFields(): Fields = Fields(
     cabinet = cabinet.orEmpty(),
     tail = trackingTail.orEmpty(),
     courier = courier.orEmpty(),
-    deadlineMillis = deadlineMillis
+    deadlineMillis = deadlineMillis,
+    pickupHintMillis = pickupHintMillis
 )
 
-private data class Fields(
+data class Fields(
     val code: String = "",
     val station: String = "",
     val cabinet: String = "",
     val tail: String = "",
     val courier: String = "",
     /** 手动录入的截止时间毫秒；null 或空表示未设 */
-    val deadlineMillis: Long? = null
-)
+    val deadlineMillis: Long? = null,
+    /** 解析得到的软提示时间毫秒（门店营业/建议取件时间）；有硬截止时不生效 */
+    val pickupHintMillis: Long? = null
+) : java.io.Serializable
+
+/**
+ * 手动新增/剪贴板核对页状态：通过 SavedStateHandle 持久化，旋转、分屏与进程重建后不丢输入。
+ */
+class ManualAddViewModel(private val handle: SavedStateHandle) : ViewModel() {
+
+    var reviewMode by mutableStateOf(handle.get<Boolean>(KEY_REVIEW) ?: false)
+        private set
+    var rawText by mutableStateOf(handle.get<String>(KEY_RAW) ?: "")
+        private set
+    var manualFields by mutableStateOf(handle.get<Fields>(KEY_MANUAL) ?: Fields())
+        private set
+
+    /** 多条取件码解析结果；列表长度 > 1 才开启 pager */
+    val parsedFields: MutableList<Fields> = mutableStateListOf<Fields>().also { list ->
+        handle.get<ArrayList<Fields>>(KEY_PARSED)?.let { list.addAll(it) }
+    }
+
+    fun updateManualFields(value: Fields) {
+        manualFields = value
+        handle[KEY_MANUAL] = value
+    }
+
+    fun updateParsedField(index: Int, value: Fields) {
+        if (index !in parsedFields.indices) return
+        parsedFields[index] = value
+        handle[KEY_PARSED] = ArrayList(parsedFields)
+    }
+
+    fun applyParsedResults(text: String, results: List<ParseResult>) {
+        parsedFields.clear()
+        results.forEach { parsedFields.add(it.toFields()) }
+        rawText = text
+        reviewMode = true
+        handle[KEY_RAW] = text
+        handle[KEY_REVIEW] = true
+        handle[KEY_PARSED] = ArrayList(parsedFields)
+    }
+
+    fun updateReviewMode(value: Boolean) {
+        reviewMode = value
+        handle[KEY_REVIEW] = value
+    }
+
+    private companion object {
+        const val KEY_REVIEW = "manual_review_mode"
+        const val KEY_RAW = "manual_raw_text"
+        const val KEY_MANUAL = "manual_fields"
+        const val KEY_PARSED = "manual_parsed_fields"
+    }
+}
 
 @Composable
 private fun ManualAddScreen(onFinish: () -> Unit) {
@@ -111,14 +168,11 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
     val inkTertiary = pickupColors().inkTertiary
     val lineGray = MaterialTheme.colorScheme.outline
 
-    // 多条取件码解析结果；列表长度 > 1 才开启 pager
-    val parsedFields = remember { mutableStateListOf<Fields>() }
-    var reviewMode by remember { mutableStateOf(false) }
-    /** 从剪贴板导入的原始文本，用于在核对页展示 */
-    var rawText by remember { mutableStateOf("") }
-
-    /** 单个 Fields 解析结果，用于剪贴板粘贴等场景 */
-    var manualFields by remember { mutableStateOf(Fields()) }
+    val vm: ManualAddViewModel = viewModel()
+    val parsedFields = vm.parsedFields
+    val reviewMode = vm.reviewMode
+    val rawText = vm.rawText
+    val manualFields = vm.manualFields
 
     val doSaveAll: suspend () -> Unit = saveAll@{
         if (parsedFields.isEmpty()) return@saveAll
@@ -143,7 +197,8 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                 f.cabinet,
                 f.tail,
                 f.courier,
-                deadline = f.deadlineMillis
+                deadline = f.deadlineMillis,
+                pickupHintMillis = f.pickupHintMillis
             )
             when (result) {
                 PickupRepository.AddResult.Inserted -> inserted++
@@ -217,24 +272,24 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                 MultiCardPager(
                     fields = parsedFields,
                     onFieldsChange = { index, newFields ->
-                        parsedFields[index] = newFields
+                        vm.updateParsedField(index, newFields)
                     }
                 )
             } else {
                 CardSurface {
                     Column(Modifier.padding(horizontal = 18.dp, vertical = 6.dp)) {
-                        FormField("取件码", manualFields.code, { manualFields = manualFields.copy(code = it) }, placeholder = "如 883726 或 16-4-0831")
+                        FormField("取件码", manualFields.code, { vm.updateManualFields(manualFields.copy(code = it)) }, placeholder = "如 883726 或 16-4-0831")
                         HorizontalDivider(color = lineGray)
-                        FormField("驿站/代收点名称", manualFields.station, { manualFields = manualFields.copy(station = it) }, placeholder = "如 望京SOHO菜鸟驿站")
+                        FormField("驿站/代收点名称", manualFields.station, { vm.updateManualFields(manualFields.copy(station = it)) }, placeholder = "如 望京SOHO菜鸟驿站")
                         HorizontalDivider(color = lineGray)
-                        FormField("柜号/货架号", manualFields.cabinet, { manualFields = manualFields.copy(cabinet = it) }, placeholder = "如 1区、A123号柜")
+                        FormField("柜号/货架号", manualFields.cabinet, { vm.updateManualFields(manualFields.copy(cabinet = it)) }, placeholder = "如 1区、A123号柜")
                         HorizontalDivider(color = lineGray)
-                        FormField("运单尾号", manualFields.tail, { manualFields = manualFields.copy(tail = it) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
+                        FormField("运单尾号", manualFields.tail, { vm.updateManualFields(manualFields.copy(tail = it)) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
                         HorizontalDivider(color = lineGray)
-                        CourierField(manualFields.courier) { manualFields = manualFields.copy(courier = it) }
+                        CourierField(manualFields.courier) { vm.updateManualFields(manualFields.copy(courier = it)) }
                         HorizontalDivider(color = lineGray)
                         DeadlineField(manualFields.deadlineMillis) {
-                            manualFields = manualFields.copy(deadlineMillis = it)
+                            vm.updateManualFields(manualFields.copy(deadlineMillis = it))
                         }
                     }
                 }
@@ -274,10 +329,7 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                                             // parseAll 为空时 parse 必然为空，直接提示手动填写（原 single 分支不可达）
                                             context.toast("未能识别，请手动填写")
                                         } else {
-                                            parsedFields.clear()
-                                            results.forEach { parsedFields.add(it.toFields()) }
-                                            rawText = text
-                                            reviewMode = true
+                                            vm.applyParsedResults(text, results)
                                         }
                                     }
                                 }
@@ -293,7 +345,7 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
             if (reviewMode) {
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlineButton("返回", modifier = Modifier.weight(1f), onClick = {
-                        reviewMode = false
+                        vm.updateReviewMode(false)
                     })
                     PrimaryButton(
                         "确认保存(${parsedFields.size})",
@@ -317,7 +369,8 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                                 manualFields.cabinet,
                                 manualFields.tail,
                                 manualFields.courier,
-                                deadline = manualFields.deadlineMillis
+                                deadline = manualFields.deadlineMillis,
+                                pickupHintMillis = manualFields.pickupHintMillis
                             )
                             when (result) {
                                 PickupRepository.AddResult.Inserted -> {

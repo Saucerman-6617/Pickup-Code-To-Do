@@ -51,11 +51,14 @@ class WidgetConfigActivity : ComponentActivity() {
         val settings = AppSettings.get(this)
         applyThemeMode(settings.themeMode)
         configureEdgeToEdge(window, this, settings.themeMode)
-        val appWidgetId = intent.getIntExtra(
+        val appWidgetId = intent?.getIntExtra(
             AppWidgetManager.EXTRA_APPWIDGET_ID,
             AppWidgetManager.INVALID_APPWIDGET_ID
-        )
-        if (appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID) {
+        ) ?: AppWidgetManager.INVALID_APPWIDGET_ID
+        // 仅接受系统配置小组件的标准 action，拒绝外部应用显式拉起
+        if (intent?.action != AppWidgetManager.ACTION_APPWIDGET_CONFIGURE ||
+            appWidgetId == AppWidgetManager.INVALID_APPWIDGET_ID
+        ) {
             setResult(RESULT_CANCELED)
             finish()
             return

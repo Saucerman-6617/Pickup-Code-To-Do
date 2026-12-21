@@ -57,6 +57,7 @@ import com.example.pickup.R
 import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -495,7 +496,10 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         val activity = context as? ComponentActivity
         if (activity != null) {
             val ob = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    ListenerHealth.refresh(context)
+                    refreshTick++
+                }
             }
             activity.lifecycle.addObserver(ob)
             onDispose { activity.lifecycle.removeObserver(ob) }
@@ -507,6 +511,8 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
     val settings = remember(refreshTick) { AppSettings.get(context) }
     val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
     val autoStart = remember(refreshTick) { ListenerHealth.checkAutoStart(context) }
+    val listenerState by ListenerHealth.state.collectAsStateWithLifecycle()
+    val waitingConnect = remember(refreshTick, listenerState) { ListenerHealth.isWaitingForConnect(context) }
     UiDialog(onDismiss = onDismiss) {
         val ink = MaterialTheme.colorScheme.onSurface
         val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -532,7 +538,40 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         }
         Spacer(Modifier.height(10.dp))
         StatusRow("通知使用权", if (enabled) "已开启" else "未开启", if (enabled) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
-        StatusRow("监听绑定", if (settings.lastConnectedAt > 0) "最近连接 ${TimeText.relative(settings.lastConnectedAt)}" else "尚未连接", if (settings.lastConnectedAt > 0) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
+        // 监听绑定三态：已连接 / 断开或等待连接（可重新绑定）/ 未授权
+        val bindText = when (val s = listenerState) {
+            is ListenerHealth.ListenerState.Connected -> "已连接"
+            is ListenerHealth.ListenerState.NotGranted -> "未开启"
+            is ListenerHealth.ListenerState.Disconnected -> when {
+                waitingConnect -> "等待连接（最近连接 ${TimeText.relative(s.lastConnectedAt)}）"
+                s.lastConnectedAt <= 0L -> "尚未连接"
+                else -> "已断开（最近连接 ${TimeText.relative(s.lastConnectedAt)}）"
+            }
+        }
+        val bindPos = when (val s = listenerState) {
+            is ListenerHealth.ListenerState.Connected -> StatusPos.POS
+            is ListenerHealth.ListenerState.NotGranted -> StatusPos.NEG
+            is ListenerHealth.ListenerState.Disconnected ->
+                if (waitingConnect) StatusPos.NEUTRAL else StatusPos.NEG
+        }
+        val bindActionLabel = when (listenerState) {
+            is ListenerHealth.ListenerState.Disconnected -> "重新绑定"
+            is ListenerHealth.ListenerState.NotGranted -> "去设置"
+            else -> null
+        }
+        val bindAction: (() -> Unit)? = when (listenerState) {
+            is ListenerHealth.ListenerState.Disconnected -> {
+                {
+                    ListenerHealth.manualRebind(context)
+                    refreshTick++
+                }
+            }
+            is ListenerHealth.ListenerState.NotGranted -> {
+                { ListenerHealth.openSettings(context) }
+            }
+            else -> null
+        }
+        StatusRow("监听绑定", bindText, bindPos, bindActionLabel, bindAction)
         StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG, "去设置") {
             runCatching {
                 context.startActivity(

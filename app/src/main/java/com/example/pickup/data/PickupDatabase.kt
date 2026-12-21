@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 6, exportSchema = true)
+@Database(entities = [PickupItem::class], version = 7, exportSchema = true)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -114,6 +114,24 @@ abstract class PickupDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v6 → v7：仅数据回填，不改表结构。
+         * 1) codeNorm 统一为 CodeNorm 口径（trim + lowercase 且去除三种横线与空格），
+         *    使历史数据与新的 dedupeKey/findByCodeWithin 查询同源；
+         * 2) 历史已取但 takenAt 为 NULL 的行回填 takenAt = receivedAt，避免永不归档。
+         */
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "UPDATE pickup_items SET codeNorm = " +
+                        "REPLACE(REPLACE(REPLACE(REPLACE(LOWER(TRIM(code)), '-', ''), '–', ''), '—', ''), ' ', '')"
+                )
+                db.execSQL(
+                    "UPDATE pickup_items SET takenAt = receivedAt WHERE status = 1 AND takenAt IS NULL"
+                )
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -121,7 +139,10 @@ abstract class PickupDatabase : RoomDatabase() {
                     PickupDatabase::class.java,
                     "pickup.db"
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+                    .addMigrations(
+                        MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
+                        MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                    )
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
                     // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
                     .build().also { instance = it }

@@ -66,7 +66,8 @@ object DeadlineParser {
         """(?<!\d)(\d{1,2})[点时](?:(\d{1,2})分?)?\s*(?:[-–—~～]|至|到)\s*(\d{1,2})[点时](?:(\d{1,2})分?)?(?!\d)"""
     )
 
-    private val DURATION = Regex("""(\d+)\s*(小时|钟头|天|日|分钟)""")
+    // 前面紧邻数字/月/年时不视为时长，避免把「12月30日」中的「30日」拆成 30 天时长
+    private val DURATION = Regex("""(?<![\d月年])(\d+)\s*(小时|钟头|天|日|分钟)""")
 
     // —————————— 线索正则 ——————————
     /** 硬截止线索：出现明确后果/费用字样才算 HARD */
@@ -177,7 +178,10 @@ object DeadlineParser {
     private fun nearestDist(cues: List<Cue>, hard: Boolean, start: Int, end: Int): Int? =
         cues.asSequence().filter { it.hard == hard }.map { cueDist(it, start, end) }.minOrNull()
 
-    /** 在严格分辨率下：靠近硬线索（≤40 字）判 HARD，否则 SOFT */
+    /**
+     * 判定候选时间级别：距离任一线索超过 25 字直接丢弃；否则若存在硬线索（≤40 字，
+     * 因 25 字内已保证命中）判 HARD，否则 SOFT。
+     */
     private fun kindOf(hardDist: Int?, softDist: Int?): DeadlineKind? {
         val min = listOfNotNull(hardDist, softDist).minOrNull() ?: return null
         if (min > 25) return null
@@ -323,12 +327,9 @@ object DeadlineParser {
                 score = 20 + h.kind * 15
             } else {
                 kind = kindOf(hardDist, softDist) ?: continue
+                // kindOf 已保证 minDist ≤ 25，这里只区分「≤12 字强邻近」与「13~25 字弱邻近」
                 val minDist = minOf(hardDist ?: Int.MAX_VALUE, softDist ?: Int.MAX_VALUE)
-                val cueScore = when {
-                    minDist <= 12 -> 40
-                    minDist <= 25 -> 25
-                    else -> 10
-                }
+                val cueScore = if (minDist <= 12) 40 else 25
                 score = cueScore + h.kind * 15 + if (kind == DeadlineKind.HARD) 5 else 0
             }
             var ldt = h.ldt
@@ -372,12 +373,9 @@ object DeadlineParser {
                 score = 20
             } else {
                 kind = kindOf(hardDist, softDist) ?: continue
+                // kindOf 已保证 minDist ≤ 25，这里只区分「≤12 字强邻近」与「13~25 字弱邻近」
                 val minDist = minOf(hardDist ?: Int.MAX_VALUE, softDist ?: Int.MAX_VALUE)
-                val cueScore = when {
-                    minDist <= 12 -> 40
-                    minDist <= 25 -> 25
-                    else -> 10
-                }
+                val cueScore = if (minDist <= 12) 40 else 25
                 score = cueScore + if (kind == DeadlineKind.HARD) 5 else 0
             }
             val ldt = safeOffset(base, n, unit)?.toLocalDateTime() ?: continue
@@ -485,7 +483,8 @@ object DeadlineParser {
         val noon = modText.contains("中午")
         val dawn = modText.contains("凌晨")
         val early = modText.contains("上午") || modText.contains("早上") ||
-            modText.contains("清晨") || modText.contains("今早") || modText.contains("明早")
+            modText.contains("清晨") || modText.contains("今早") || modText.contains("明早") ||
+            dateWord?.contains("早") == true
         when {
             dawn -> if (h == 12) h = 0
             night -> {

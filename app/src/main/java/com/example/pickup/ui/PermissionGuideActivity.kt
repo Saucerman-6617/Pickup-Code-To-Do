@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.pickup.R
 import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
@@ -87,7 +88,10 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
         val activity = context as? ComponentActivity
         if (activity != null) {
             val ob = LifecycleEventObserver { _, event ->
-                if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+                if (event == Lifecycle.Event.ON_RESUME) {
+                    ListenerHealth.refresh(context)
+                    refreshTick++
+                }
             }
             activity.lifecycle.addObserver(ob)
             onDispose { activity.lifecycle.removeObserver(ob) }
@@ -97,7 +101,10 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
     }
     val enabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
     val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
-    val bound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
+    val listenerState by ListenerHealth.state.collectAsStateWithLifecycle()
+    // 进程刚启动时 connected 可能短暂为 false：已授权且最近连接在阈值内视为等待连接，避免首屏误报
+    val bound = listenerState is ListenerHealth.ListenerState.Connected ||
+        remember(refreshTick, listenerState) { ListenerHealth.isWaitingForConnect(context) }
     val allGranted = enabled && bound && battery
 
     Column(

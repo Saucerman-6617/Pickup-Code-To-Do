@@ -59,7 +59,10 @@ private fun pickBestBody(n: Notification, extras: android.os.Bundle): String {
             .mapNotNull { (it as? android.os.Bundle)?.getCharSequence("text")?.toString() }
             .filter { it.isNotBlank() }
             .joinToString("\n")
-        if (joined.isNotBlank()) return joined
+        if (joined.isNotBlank()) {
+            // 长会话只保留末尾 1200 字：最新一条取件码通常在最后，避免整条被长度限制过滤
+            return tailTrimMessagingBody(joined)
+        }
     }
     // 2. BigText（折叠通知的完整正文）
     val big = extras.getCharSequence(Notification.EXTRA_BIG_TEXT)?.toString().orEmpty()
@@ -74,6 +77,10 @@ private fun pickBestBody(n: Notification, extras: android.os.Bundle): String {
     // 5. ticker 兜底
     return n.tickerText?.toString().orEmpty()
 }
+
+/** MessagingStyle 长会话截尾：最多保留末尾 1200 字，最新取件码通常在会话最后 */
+internal fun tailTrimMessagingBody(joined: String, maxLength: Int = 1200): String =
+    if (joined.length > maxLength) joined.takeLast(maxLength) else joined
 
 fun NotificationText.isRedacted(): Boolean =
     merged.contains("Sensitive notification content hidden", ignoreCase = true) ||

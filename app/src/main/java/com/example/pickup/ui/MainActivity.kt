@@ -110,6 +110,7 @@ import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
 import com.example.pickup.util.TimeText
+import com.example.pickup.util.runCatchingCancellable
 import com.example.pickup.widget.WidgetRefresher
 import kotlin.math.abs
 import kotlinx.coroutines.delay
@@ -121,14 +122,24 @@ class MainActivity : ComponentActivity() {
     companion object {
         /** 桌面小组件点击疑似条目时传入：直接打开该条目的「待确认包裹」弹窗 */
         const val EXTRA_CONFIRM_ITEM_ID = "extra_confirm_item_id"
+        /** 仅本应用组件发出的打开确认弹窗 action，避免外部 Intent 随意触发 */
+        const val ACTION_OPEN_CONFIRM = "com.example.pickup.action.OPEN_CONFIRM"
+        private const val KEY_OPEN_CONFIRM_ID = "state_open_confirm_item_id"
     }
 
     private val themeModeState = mutableIntStateOf(0)
     private val openConfirmIdState = mutableStateOf<Long?>(null)
 
+    /** 仅接受本应用约定 action 携带的条目 id；外部应用无法伪造确认请求 */
+    private fun confirmIdFromIntent(intent: Intent?): Long? {
+        if (intent == null || intent.action != ACTION_OPEN_CONFIRM) return null
+        return intent.getLongExtra(EXTRA_CONFIRM_ITEM_ID, -1L).takeIf { it > 0 }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        openConfirmIdState.value = intent?.getLongExtra(EXTRA_CONFIRM_ITEM_ID, -1L)?.takeIf { it > 0 }
+        openConfirmIdState.value = confirmIdFromIntent(intent)
+            ?: savedInstanceState?.getLong(KEY_OPEN_CONFIRM_ID, -1L)?.takeIf { it > 0 }
         val settings = com.example.pickup.data.AppSettings.get(this)
         applyThemeMode(settings.themeMode)
         themeModeState.intValue = settings.themeMode
@@ -151,10 +162,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        // 配置变更/后台重建时保留待打开的确认弹窗请求，避免重建后丢失
+        openConfirmIdState.value?.let { outState.putLong(KEY_OPEN_CONFIRM_ID, it) }
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        intent.getLongExtra(EXTRA_CONFIRM_ITEM_ID, -1L).takeIf { it > 0 }?.let {
+        confirmIdFromIntent(intent)?.let {
             openConfirmIdState.value = it
         }
     }
@@ -273,7 +290,9 @@ private fun MainScreen(
     val dao = remember { PickupDatabase.get(context).pickupDao() }
     // 必须 remember Flow 实例：否则每次重组都会重新创建 Flow，导致 collectAsStateWithLifecycle 反复取消/重订阅并重查全表
     val itemsFlow = remember(dao) { dao.observeAll() }
-    val items by itemsFlow.collectAsStateWithLifecycle(initialValue = emptyList())
+    // null 表示首次加载尚未完成（空表也会发出空列表，用于区分「还没查到」与「确实不存在」）
+    val itemsState by itemsFlow.collectAsStateWithLifecycle<List<PickupItem>?>(initialValue = null)
+    val items = itemsState.orEmpty()
     val scope = rememberCoroutineScope()
     // 时间流：每 30 秒推进一次，驱动逾期状态、截止徽章、相对时间与跨午夜分组自动刷新
     val now by produceState(initialValue = System.currentTimeMillis()) {
@@ -293,15 +312,16 @@ private fun MainScreen(
     var refreshing by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
 
-    // 桌面小组件点击疑似条目 → 数据加载到后直接打开该条目的确认弹窗
-    LaunchedEffect(openConfirmId, items) {
+    // 桌面小组件点击疑似条目 → 首次数据加载完成后再打开确认弹窗；目标已被删除/合并时也消费请求
+    LaunchedEffect(openConfirmId, itemsState) {
         val id = openConfirmId ?: return@LaunchedEffect
-        val target = items.firstOrNull { it.id == id }
+        val loaded = itemsState ?: return@LaunchedEffect
+        val target = loaded.firstOrNull { it.id == id }
         if (target != null) {
             tab = 0
             confirming = target
-            onOpenConfirmConsumed()
         }
+        onOpenConfirmConsumed()
     }
 
     // 三项权限联合跟踪，每次 ON_RESUME 重新检测
@@ -309,14 +329,17 @@ private fun MainScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) refreshTick++
+            if (event == Lifecycle.Event.ON_RESUME) {
+                ListenerHealth.refresh(context)
+                refreshTick++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     val listenerEnabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
     val batteryUnrestricted = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
-    val everBound = remember(refreshTick) { AppSettings.get(context).lastConnectedAt > 0 }
+    val listenerState by ListenerHealth.state.collectAsStateWithLifecycle()
     // 操作模式：从设置页返回时随 refreshTick 重新读取
     val opMode = remember(refreshTick) { AppSettings.get(context).opMode }
     val swipeEnabled = opMode != OpMode.BUTTON_ONLY
@@ -335,14 +358,32 @@ private fun MainScreen(
     val pageBg = MaterialTheme.colorScheme.background
     val inkTertiary = colors.inkTertiary
 
-    /** 执行状态操作，完成后展示可撤销 Snackbar，撤销时按操作前快照精确还原 */
+    /** 撤销失败时的统一提示：条件更新未命中说明条目期间已变化 */
+    suspend fun undoOrExplain(expectedStatus: Int, item: PickupItem) {
+        val restored = runCatchingCancellable {
+            PickupRepository.restoreSnapshot(context, item, expectedStatus)
+        }
+        when {
+            restored.isFailure -> context.toast("撤销失败，请重试")
+            restored.getOrNull() == false ->
+                snackbarHostState.showSnackbar(message = "条目已变化，无法撤销", duration = SnackbarDuration.Short)
+        }
+    }
+
+    /** 执行状态操作，完成后展示可撤销 Snackbar，撤销时按操作前快照精确还原（异常不崩溃） */
     fun performOp(item: PickupItem, op: ItemOp) {
         menuItemId = null
         scope.launch {
-            when (op) {
-                ItemOp.MARK_TAKEN -> PickupRepository.markTaken(context, item.id)
-                ItemOp.ARCHIVE -> PickupRepository.archive(context, item.id)
-                ItemOp.RESTORE_PENDING -> PickupRepository.markPending(context, item.id)
+            val done = runCatchingCancellable {
+                when (op) {
+                    ItemOp.MARK_TAKEN -> PickupRepository.markTaken(context, item.id)
+                    ItemOp.ARCHIVE -> PickupRepository.archive(context, item.id)
+                    ItemOp.RESTORE_PENDING -> PickupRepository.markPending(context, item.id)
+                }
+            }
+            if (done.isFailure) {
+                context.toast("操作失败，请重试")
+                return@launch
             }
             snackbarHostState.currentSnackbarData?.dismiss()
             val result = snackbarHostState.showSnackbar(
@@ -351,7 +392,33 @@ private fun MainScreen(
                 duration = SnackbarDuration.Short
             )
             if (result == SnackbarResult.ActionPerformed) {
-                PickupRepository.restoreSnapshot(context, item)
+                val expectedStatus = when (op) {
+                    ItemOp.MARK_TAKEN -> PickupItem.STATUS_TAKEN
+                    ItemOp.ARCHIVE -> PickupItem.STATUS_ARCHIVED
+                    ItemOp.RESTORE_PENDING -> PickupItem.STATUS_PENDING
+                }
+                undoOrExplain(expectedStatus, item)
+            }
+        }
+    }
+
+    /** 忽略疑似条目：卡片菜单与确认弹窗共用同一套「5 秒内可撤销」行为 */
+    fun ignoreWithUndo(item: PickupItem) {
+        menuItemId = null
+        scope.launch {
+            val done = runCatchingCancellable { PickupRepository.ignoreUncertain(context, item.id) }
+            if (done.isFailure) {
+                context.toast("操作失败，请重试")
+                return@launch
+            }
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "已忽略该包裹",
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                undoOrExplain(PickupItem.STATUS_ARCHIVED, item)
             }
         }
     }
@@ -396,9 +463,12 @@ private fun MainScreen(
         }
 
         // 三项权限都齐了 → 隐藏提示；否则显示最紧迫的那一条
+        // 进程刚启动尚未绑定且最近连接正常时视为「等待连接」，不误报断开
+        val listenerDisconnected = listenerState is ListenerHealth.ListenerState.Disconnected &&
+            !ListenerHealth.isWaitingForConnect(context)
         val hintText = when {
             !listenerEnabled -> "通知读取未生效，点击授予权限"
-            !everBound -> "通知监听未连接，请重新进入应用"
+            listenerDisconnected -> "通知监听已断开，点击重新绑定"
             !batteryUnrestricted -> "电池优化可能限制后台运行"
             else -> null  // 全齐 → 不显示
         }
@@ -407,7 +477,16 @@ private fun MainScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable {
-                        context.startActivity(Intent(context, PermissionGuideActivity::class.java))
+                        when {
+                            !listenerEnabled ->
+                                context.startActivity(Intent(context, PermissionGuideActivity::class.java))
+                            listenerDisconnected -> {
+                                ListenerHealth.manualRebind(context)
+                                context.toast("正在尝试重新绑定通知监听")
+                            }
+                            else ->
+                                context.startActivity(Intent(context, PermissionGuideActivity::class.java))
+                        }
                     }
                     .padding(horizontal = 20.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -520,10 +599,7 @@ private fun MainScreen(
                                     showActionButton = true,
                                     uncertain = true,
                                     onConfirm = { confirming = item },
-                                    onIgnore = {
-                                        menuItemId = null
-                                        scope.launch { PickupRepository.ignoreUncertain(context, item.id) }
-                                    }
+                                    onIgnore = { ignoreWithUndo(item) }
                                 )
                             }
                         }
@@ -612,13 +688,18 @@ private fun MainScreen(
             },
             onSave = { updated ->
                 val backToConfirm = editFromConfirm
-                editFromConfirm = false
                 scope.launch {
-                    val saved = PickupRepository.update(context, updated)
+                    val result = runCatchingCancellable { PickupRepository.update(context, updated) }
+                    if (result.isFailure) {
+                        context.toast("保存失败，请重试")
+                        return@launch
+                    }
+                    editFromConfirm = false
                     // 先写入再关闭编辑框，避免中间闪回主列表
                     editing = null
                     context.toast("已保存")
                     // 从确认弹窗进来编辑：保存成功后回到确认弹窗，展示最新字段继续核对
+                    val saved = result.getOrNull()
                     if (backToConfirm && saved != null && saved.status == PickupItem.STATUS_UNCERTAIN) {
                         confirming = saved
                     }
@@ -634,19 +715,7 @@ private fun MainScreen(
             onDismiss = { confirming = null },
             onIgnore = {
                 confirming = null
-                scope.launch {
-                    PickupRepository.ignoreUncertain(context, item.id)
-                    // 忽略后可 5 秒内撤销：按操作前快照还原疑似状态
-                    snackbarHostState.currentSnackbarData?.dismiss()
-                    val result = snackbarHostState.showSnackbar(
-                        message = "已忽略该包裹",
-                        actionLabel = "撤销",
-                        duration = SnackbarDuration.Short
-                    )
-                    if (result == SnackbarResult.ActionPerformed) {
-                        PickupRepository.restoreSnapshot(context, item)
-                    }
-                }
+                ignoreWithUndo(item)
             },
             onEdit = {
                 confirming = null
@@ -656,8 +725,12 @@ private fun MainScreen(
             onConfirm = {
                 confirming = null
                 scope.launch {
-                    PickupRepository.confirmUncertain(context, item.id)
-                    context.toast("已加入待取")
+                    val done = runCatchingCancellable { PickupRepository.confirmUncertain(context, item.id) }
+                    if (done.isFailure) {
+                        context.toast("操作失败，请重试")
+                    } else {
+                        context.toast("已加入待取")
+                    }
                 }
             }
         )
@@ -679,8 +752,12 @@ private fun MainScreen(
                 PrimaryButton("删除", modifier = Modifier.weight(1f), onClick = {
                     deleting = null
                     scope.launch {
-                        PickupRepository.delete(context, item.id)
-                        context.toast("已删除")
+                        val done = runCatchingCancellable { PickupRepository.delete(context, item.id) }
+                        if (done.isFailure) {
+                            context.toast("删除失败，请重试")
+                        } else {
+                            context.toast("已删除")
+                        }
                     }
                 })
             }
@@ -1659,12 +1736,13 @@ private fun EditItemDialog(
     onDismiss: () -> Unit,
     onSave: (PickupItem) -> Unit
 ) {
-    var code by remember { mutableStateOf(item.code) }
-    var station by remember { mutableStateOf(item.station) }
-    var cabinet by remember { mutableStateOf(item.cabinet.orEmpty()) }
-    var tail by remember { mutableStateOf(item.trackingTail.orEmpty()) }
-    var courier by remember { mutableStateOf(item.courier.orEmpty()) }
-    var deadline by remember { mutableStateOf(item.deadline) }
+    // 以条目 id 为 key 保存输入，旋转/后台重建后不丢失；切换编辑对象时重置
+    var code by rememberSaveable(item.id) { mutableStateOf(item.code) }
+    var station by rememberSaveable(item.id) { mutableStateOf(item.station) }
+    var cabinet by rememberSaveable(item.id) { mutableStateOf(item.cabinet.orEmpty()) }
+    var tail by rememberSaveable(item.id) { mutableStateOf(item.trackingTail.orEmpty()) }
+    var courier by rememberSaveable(item.id) { mutableStateOf(item.courier.orEmpty()) }
+    var deadline by rememberSaveable(item.id) { mutableStateOf(item.deadline) }
 
     UiDialog(onDismiss = onDismiss) {
         Text("编辑取件码", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)

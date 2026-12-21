@@ -43,7 +43,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.pickup.data.AppSettings
 import com.example.pickup.parse.RuleSet
 import com.example.pickup.parse.UserRule
@@ -65,15 +68,66 @@ class RuleManageActivity : ComponentActivity() {
     }
 }
 
+/** 规则编辑弹窗草稿：存入 SavedStateHandle，旋转/进程重建后不丢失输入 */
+data class RuleEditorDraft(
+    val editingRuleId: String? = null,
+    val name: String = "",
+    val pattern: String = "",
+    val codeGroup: String = "1",
+    val stationGroup: String = "",
+    val deadlineRegex: String = "",
+    val deadlineGroup: String = "",
+    val error: String? = null
+) : java.io.Serializable
+
+/** 规则管理页状态：持有当前打开的新增/编辑草稿（SavedStateHandle 持久化） */
+class RuleManageViewModel(private val handle: SavedStateHandle) : ViewModel() {
+
+    var draft by mutableStateOf(handle.get<RuleEditorDraft>(KEY_DRAFT))
+        private set
+
+    fun openAdd() {
+        updateDraft(RuleEditorDraft())
+    }
+
+    fun openEdit(rule: UserRule) {
+        updateDraft(
+            RuleEditorDraft(
+                editingRuleId = rule.id,
+                name = rule.name,
+                pattern = rule.pattern,
+                codeGroup = rule.codeGroup.toString(),
+                stationGroup = rule.stationGroup?.toString().orEmpty(),
+                deadlineRegex = rule.deadlineRegex.orEmpty(),
+                deadlineGroup = rule.deadlineGroup?.toString().orEmpty()
+            )
+        )
+    }
+
+    fun updateDraft(value: RuleEditorDraft) {
+        draft = value
+        handle[KEY_DRAFT] = value
+    }
+
+    fun closeEditor() {
+        draft = null
+        handle.remove<RuleEditorDraft>(KEY_DRAFT)
+    }
+
+    private companion object {
+        const val KEY_DRAFT = "rule_editor_draft"
+    }
+}
+
 @Composable
 private fun RuleManageScreen(onBack: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val store = remember { UserRuleStore(context) }
     val rules by store.rules.collectAsStateWithLifecycle(initialValue = emptyList())
-    var editing by remember { mutableStateOf<UserRule?>(null) }
+    val vm: RuleManageViewModel = viewModel()
+    val draft = vm.draft
     var deleting by remember { mutableStateOf<UserRule?>(null) }
-    var showAdd by remember { mutableStateOf(false) }
 
     val ink = MaterialTheme.colorScheme.onSurface
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -88,7 +142,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
             .statusBarsPadding()
     ) {
         PickupTopBar(title = "解析规则管理", onBack = onBack) {
-            IconButton(onClick = { showAdd = true }) {
+            IconButton(onClick = { vm.openAdd() }) {
                 Icon(Icons.Filled.Add, contentDescription = "新增规则", tint = brandBlue, modifier = Modifier.size(24.dp))
             }
         }
@@ -123,7 +177,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
                                 tint = brandBlue,
                                 modifier = Modifier
                                     .size(21.dp)
-                                    .clickable { editing = rule }
+                                    .clickable { vm.openEdit(rule) }
                             )
                             Spacer(Modifier.width(18.dp))
                             Icon(
@@ -165,26 +219,21 @@ private fun RuleManageScreen(onBack: () -> Unit) {
         }
     }
 
-    if (showAdd) {
+    draft?.let { currentDraft ->
         RuleEditorDialog(
-            rule = null,
-            onDismiss = { showAdd = false },
+            draft = currentDraft,
+            onDraftChange = { vm.updateDraft(it) },
+            onDismiss = { vm.closeEditor() },
             onSave = { rule ->
-                showAdd = false
+                val editingId = currentDraft.editingRuleId
+                vm.closeEditor()
                 // 以 DataStore 最新列表为准，避免组合期捕获的旧 rules 覆盖并发修改
-                scope.launch { store.save(store.current() + rule) }
-            }
-        )
-    }
-
-    editing?.let { rule ->
-        RuleEditorDialog(
-            rule = rule,
-            onDismiss = { editing = null },
-            onSave = { updated ->
-                editing = null
                 scope.launch {
-                    store.save(store.current().map { if (it.id == rule.id) updated else it })
+                    if (editingId == null) {
+                        store.save(store.current() + rule)
+                    } else {
+                        store.save(store.current().map { if (it.id == editingId) rule else it })
+                    }
                 }
             }
         )
@@ -214,36 +263,37 @@ private fun RuleManageScreen(onBack: () -> Unit) {
 
 @Composable
 private fun RuleEditorDialog(
-    rule: UserRule?,
+    draft: RuleEditorDraft,
+    onDraftChange: (RuleEditorDraft) -> Unit,
     onDismiss: () -> Unit,
     onSave: (UserRule) -> Unit
 ) {
-    var name by remember { mutableStateOf(rule?.name.orEmpty()) }
-    var pattern by remember { mutableStateOf(rule?.pattern.orEmpty()) }
-    var codeGroup by remember { mutableStateOf(rule?.codeGroup?.toString() ?: "1") }
-    var stationGroup by remember { mutableStateOf(rule?.stationGroup?.toString().orEmpty()) }
-    var deadlineRegex by remember { mutableStateOf(rule?.deadlineRegex.orEmpty()) }
-    var deadlineGroup by remember { mutableStateOf(rule?.deadlineGroup?.toString().orEmpty()) }
-    var error by remember { mutableStateOf<String?>(null) }
+    val name = draft.name
+    val pattern = draft.pattern
+    val codeGroup = draft.codeGroup
+    val stationGroup = draft.stationGroup
+    val deadlineRegex = draft.deadlineRegex
+    val deadlineGroup = draft.deadlineGroup
+    val error = draft.error
 
     UiDialog(onDismiss = onDismiss) {
-        Text(if (rule == null) "新增规则" else "编辑规则", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
+        Text(if (draft.editingRuleId == null) "新增规则" else "编辑规则", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
         Spacer(Modifier.height(8.dp))
-        FormField("规则名称", name, { name = it }, placeholder = "如 菜鸟自定义格式")
+        FormField("规则名称", name, { onDraftChange(draft.copy(name = it, error = null)) }, placeholder = "如 菜鸟自定义格式")
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        FormField("匹配正则", pattern, { pattern = it }, placeholder = "包含取件码捕获组，如 取件码\\s*(\\d{4,8})")
+        FormField("匹配正则", pattern, { onDraftChange(draft.copy(pattern = it, error = null)) }, placeholder = "包含取件码捕获组，如 取件码\\s*(\\d{4,8})")
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        FormField("取件码捕获组", codeGroup, { codeGroup = it }, keyboardType = KeyboardType.Number)
+        FormField("取件码捕获组", codeGroup, { onDraftChange(draft.copy(codeGroup = it, error = null)) }, keyboardType = KeyboardType.Number)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        FormField("驿站捕获组（可留空）", stationGroup, { stationGroup = it }, keyboardType = KeyboardType.Number)
+        FormField("驿站捕获组（可留空）", stationGroup, { onDraftChange(draft.copy(stationGroup = it, error = null)) }, keyboardType = KeyboardType.Number)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         FormField(
-            "截止时间正则（可留空）", deadlineRegex, { deadlineRegex = it },
+            "截止时间正则（可留空）", deadlineRegex, { onDraftChange(draft.copy(deadlineRegex = it, error = null)) },
             placeholder = "如 (\\d{1,2}小时内) 或 (明晚8点前)"
         )
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         FormField(
-            "截止时间捕获组（可留空）", deadlineGroup, { deadlineGroup = it },
+            "截止时间捕获组（可留空）", deadlineGroup, { onDraftChange(draft.copy(deadlineGroup = it, error = null)) },
             placeholder = "主 pattern 中的组号；或留空由上方正则单独捕获",
             keyboardType = KeyboardType.Number
         )
@@ -264,24 +314,25 @@ private fun RuleEditorDialog(
                     val dRegex = deadlineRegex.trim().ifBlank { null }
                     val trimmedPattern = pattern.trim()
                     val groupCount = UserRuleCompiler.groupCountOf(trimmedPattern)
+                    fun fail(message: String) = onDraftChange(draft.copy(error = message))
                     when {
-                        name.isBlank() -> error = "请填写规则名称"
-                        trimmedPattern.isBlank() -> error = "请填写匹配正则"
-                        groupCount == null -> error = "正则表达式不合法"
+                        name.isBlank() -> fail("请填写规则名称")
+                        trimmedPattern.isBlank() -> fail("请填写匹配正则")
+                        groupCount == null -> fail("正则表达式不合法")
                         UserRuleCompiler.isPotentiallyDangerous(trimmedPattern) ->
-                            error = "正则过于复杂或包含嵌套量词（如 (a+)+），可能导致卡顿，请简化"
-                        dRegex != null && runCatching { Regex(dRegex) }.isFailure -> error = "截止时间正则不合法"
+                            fail("正则过于复杂或包含嵌套量词（如 (a+)+），可能导致卡顿，请简化")
+                        dRegex != null && runCatching { Regex(dRegex) }.isFailure -> fail("截止时间正则不合法")
                         dRegex != null && UserRuleCompiler.isPotentiallyDangerous(dRegex) ->
-                            error = "截止时间正则过于复杂或包含嵌套量词，请简化"
-                        cg == null || cg < 1 -> error = "取件码捕获组需为大于 0 的数字"
-                        cg > groupCount -> error = "取件码捕获组超出正则分组数（共 $groupCount 组）"
-                        stationGroup.isNotBlank() && sg == null -> error = "驿站捕获组需为数字"
-                        sg != null && sg !in 1..groupCount -> error = "驿站捕获组超出正则分组数（共 $groupCount 组）"
-                        deadlineGroup.isNotBlank() && drg == null -> error = "截止时间捕获组需为数字"
-                        drg != null && drg !in 1..groupCount -> error = "截止时间捕获组超出正则分组数（共 $groupCount 组）"
+                            fail("截止时间正则过于复杂或包含嵌套量词，请简化")
+                        cg == null || cg < 1 -> fail("取件码捕获组需为大于 0 的数字")
+                        cg > groupCount -> fail("取件码捕获组超出正则分组数（共 $groupCount 组）")
+                        stationGroup.isNotBlank() && sg == null -> fail("驿站捕获组需为数字")
+                        sg != null && sg !in 1..groupCount -> fail("驿站捕获组超出正则分组数（共 $groupCount 组）")
+                        deadlineGroup.isNotBlank() && drg == null -> fail("截止时间捕获组需为数字")
+                        drg != null && drg !in 1..groupCount -> fail("截止时间捕获组超出正则分组数（共 $groupCount 组）")
                         else -> onSave(
                             UserRule(
-                                id = rule?.id ?: "U-${System.currentTimeMillis()}",
+                                id = draft.editingRuleId ?: "U-${System.currentTimeMillis()}",
                                 name = name.trim(),
                                 pattern = trimmedPattern,
                                 codeGroup = cg,

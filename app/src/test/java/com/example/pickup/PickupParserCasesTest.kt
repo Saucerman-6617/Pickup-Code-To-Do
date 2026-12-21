@@ -1524,4 +1524,42 @@ class PickupParserCasesTest {
         assertEquals("2026-11-30 20:00", hard.deadline)
         assertNull(hard.pickupHintMillis)
     }
+
+    /** BUG-02：强关键词落在外层指令从句时，不得把「,请到驿站」并进驿站名 */
+    @Test
+    fun t74_stationNotPollutedBySecondClause() {
+        val r = PickupParser.parse(
+            NotificationText("【菜鸟驿站】您的包裹已到东门菜鸟驿站，请到驿站取件，取件码8-3-110。", postTime = baseTime),
+            zone = zone
+        )
+        assertNotNull(r)
+        assertEquals("8-3-110", r!!.code)
+        assertEquals("东门菜鸟驿站", r.station)
+    }
+
+    /** BUG-03：「取一下包裹 / 取您的快递」中的填充词与代词不得被当作快递公司 */
+    @Test
+    fun t75_takeCourierFillerRejected() {
+        val a = PickupParser.parse(
+            NotificationText("【圆通】请到丰巢柜取一下包裹，取件码5-2-1234。", postTime = baseTime),
+            zone = zone
+        )!!
+        assertEquals("5-2-1234", a.code)
+        assertFalse("填充词不得成为快递公司：${a.courier}", a.courier?.contains("一下") == true)
+        assertEquals("圆通", a.courier)
+
+        val b = PickupParser.parse(
+            NotificationText("【中通】请到小区超市取您的快递，取件码 3-5-5200。", postTime = baseTime),
+            zone = zone
+        )!!
+        assertEquals("3-5-5200", b.code)
+        assertFalse("代词不得成为快递公司：${b.courier}", b.courier?.contains("您的") == true)
+        assertEquals("中通", b.courier)
+
+        val c = PickupParser.parse(
+            NotificationText("请到小区超市取一下包裹，取件码 3-5-5200。", postTime = baseTime),
+            zone = zone
+        )
+        assertTrue("无真实承运商时不得编造：${c?.courier}", c == null || c.courier?.contains("一下") != true)
+    }
 }

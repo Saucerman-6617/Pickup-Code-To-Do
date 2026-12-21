@@ -8,7 +8,7 @@ import androidx.room.PrimaryKey
     tableName = "pickup_items",
     indices = [
         Index(value = ["dedupeKey"], unique = true),
-        // 同码查询（codeNorm = LOWER(TRIM(code)) + receivedAt 区间）走复合索引
+        // 同码查询（codeNorm = CodeNorm.key(code) + receivedAt 区间）走复合索引
         Index(value = ["codeNorm", "receivedAt"])
     ]
 )
@@ -16,7 +16,7 @@ data class PickupItem(
     @PrimaryKey(autoGenerate = true) val id: Long = 0L,
     /** 取件码，如 "16-4-0831"、"883726" */
     val code: String,
-    /** 取件码规范化值（trim + lowercase），仅用于同码查询索引，不用于展示 */
+    /** 取件码规范化值（CodeNorm.key：去空白/横线并小写），仅用于同码查询索引，不用于展示 */
     val codeNorm: String = "",
     /** 驿站/柜名 */
     val station: String,

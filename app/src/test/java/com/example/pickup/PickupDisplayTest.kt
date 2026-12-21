@@ -67,7 +67,24 @@ class PickupDisplayTest {
         val noDeadlineNew = item(1, "A1", receivedAt = at(2026, 11, 30, 11, 0))
         val dueSoon = item(2, "A2", receivedAt = at(2026, 11, 30, 8, 0), deadline = at(2026, 11, 30, 20, 0))
         val sections = pendingSections(listOf(noDeadlineNew, dueSoon), now)
-        assertEquals(listOf(2L, 1L), sections.single().items.map { it.id })
+        // 24 小时内截止独立成「即将到期」分节，排在日期分组之前
+        assertEquals(listOf("即将到期", "今天"), sections.map { it.title })
+        assertEquals(listOf(2L), sections[0].items.map { it.id })
+        assertEquals(listOf(1L), sections[1].items.map { it.id })
+        assertEquals(listOf(2L, 1L), orderPendingFlat(listOf(noDeadlineNew, dueSoon), now).map { it.id })
+    }
+
+    @Test
+    fun pendingSections_dueSoonFromYesterday_precedesTodayNoDeadline() {
+        // BUG-13 反例：昨天收到、今天 18:00 截止的包裹应排在今天收到但无截止的包裹之前
+        val now = at(2026, 11, 30, 12, 0)
+        val yesterdayDueSoon = item(1, "Y1", receivedAt = at(2026, 11, 29, 9, 0), deadline = at(2026, 11, 30, 18, 0))
+        val todayNoDeadline = item(2, "T1", receivedAt = at(2026, 11, 30, 11, 0))
+        val tomorrowDueSoon = item(3, "T2", receivedAt = at(2026, 11, 30, 10, 0), deadline = at(2026, 12, 1, 10, 0))
+        val sections = pendingSections(listOf(todayNoDeadline, yesterdayDueSoon, tomorrowDueSoon), now)
+        assertEquals(listOf("即将到期", "今天"), sections.map { it.title })
+        assertEquals(listOf(1L, 3L), sections[0].items.map { it.id }) // 临期节按 deadline 升序
+        assertEquals(listOf(2L), sections[1].items.map { it.id })
     }
 
     @Test

@@ -24,11 +24,14 @@ object UserRuleCompiler {
 
     private val DANGEROUS_QUANTIFIER =
         Regex("""\([^()]*(?:[+*]|\{\d*,?\d*\})[^()]*\)[+*?{]""")
+    /** 多分支分组被重复（如 (a|ab)+）在重叠分支时也可能导致回溯爆炸 */
+    private val DANGEROUS_ALT_GROUP = Regex("""\([^()]*\|[^()]*\)[+*{]""")
 
-    /** 危险模式：超长或包含嵌套量词（如 (a+)+、(a*)*、(a+){2,}） */
+    /** 危险模式：超长、嵌套量词（如 (a+)+、(a*)*）或多分支重复（如 (a|ab)+） */
     fun isPotentiallyDangerous(pattern: String): Boolean {
         if (pattern.length > MAX_PATTERN_LENGTH) return true
-        return DANGEROUS_QUANTIFIER.containsMatchIn(pattern)
+        return DANGEROUS_QUANTIFIER.containsMatchIn(pattern) ||
+            DANGEROUS_ALT_GROUP.containsMatchIn(pattern)
     }
 
     fun compile(rule: UserRule): Compiled? {

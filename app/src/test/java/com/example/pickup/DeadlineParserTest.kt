@@ -252,4 +252,35 @@ class DeadlineParserTest {
         assertNotNull(r)
         assertEquals("2026-12-02 15:00", r!!.first)
     }
+
+    @Test
+    fun jinZaoTwelve_isSameDayMidnight() {
+        // BUG-09：今早/明早捕获在 dateWord 里，12 点应按早时段归零
+        val hit = DeadlineParser.analyze("请于今早12点前取件，取件码 8-3-110。", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals(DeadlineKind.SOFT, hit!!.kind)
+        assertEquals("2026-11-30 00:00", hit.text)
+    }
+
+    @Test
+    fun mingZaoTwelve_isNextDayMidnight() {
+        val hit = DeadlineParser.analyze("请于明早12点前取件", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals("2026-12-01 00:00", hit!!.text)
+    }
+
+    @Test
+    fun monthDay_notParsedAsDuration() {
+        // BUG-10：合法日期「12月30日」中的「30日」不得被时长正则拆成 30 天（否则截止会变成次年 1-29）
+        val hit = DeadlineParser.analyze("取件码 8-3-110，请于12月30日前取件。", baseTime, zone)
+        assertNotNull(hit)
+        assertEquals("2026-12-30 23:59", hit!!.text)
+    }
+
+    @Test
+    fun invalidDateInSms_doesNotCrashOrOffsetThirtyDays() {
+        // 防御：短信模板误写无效日期（2 月最多 29 天）时安全忽略，既不崩溃也不折算成 30 天时长
+        val hit = DeadlineParser.analyze("取件码 8-3-110，请于2月30日前取件。", baseTime, zone)
+        assertNull(hit)
+    }
 }

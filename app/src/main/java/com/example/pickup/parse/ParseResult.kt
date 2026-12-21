@@ -7,7 +7,7 @@ data class ParseResult(
     val trackingTail: String?,
     val courier: String?,
     val confidence: Float,
-    /** 命中的内置规则 ID，用于本地纠错统计 */
+    /** 命中的用户自定义规则 ID（如 U-…）；内置规则命中时为 null */
     val ruleId: String? = null,
     /** 归一化后的取件截止时间，格式 yyyy-MM-dd HH:mm（相对接收时间折算） */
     val deadline: String? = null,

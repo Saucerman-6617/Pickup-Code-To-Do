@@ -1,5 +1,6 @@
 package com.example.pickup.data
 
+import android.database.sqlite.SQLiteConstraintException
 import androidx.room.Dao
 import androidx.room.Insert
 import androidx.room.OnConflictStrategy
@@ -29,14 +30,14 @@ interface PickupDao {
     suspend fun findByDedupeKey(key: String): PickupItem?
 
     /**
-     * 时间窗内同取件码的记录（走 codeNorm + receivedAt 复合索引，大小写/首尾空格不敏感），
-     * 用于「同码不重复入库 / 信息更全时覆盖 / 跨天提醒合并」。
+     * 时间窗内同取件码的记录（走 codeNorm + receivedAt 复合索引）。
+     * 入参必须是 [CodeNorm.key] 归一化后的值（去空白/横线，与 dedupeKey 同口径）。
      */
     @Query(
-        "SELECT * FROM pickup_items WHERE codeNorm = LOWER(TRIM(:code)) AND receivedAt BETWEEN :from AND :to " +
+        "SELECT * FROM pickup_items WHERE codeNorm = :codeNorm AND receivedAt BETWEEN :from AND :to " +
             "ORDER BY receivedAt DESC"
     )
-    suspend fun findByCodeWithin(code: String, from: Long, to: Long): List<PickupItem>
+    suspend fun findByCodeWithin(codeNorm: String, from: Long, to: Long): List<PickupItem>
 
     @Query("SELECT MAX(receivedAt) FROM pickup_items")
     suspend fun latestReceivedAt(): Long?
@@ -71,13 +72,14 @@ interface PickupDao {
         val conflictHandled = conflict.status == PickupItem.STATUS_TAKEN ||
             conflict.status == PickupItem.STATUS_ARCHIVED
         return if (conflictHandled) {
-            val mergedKey = PickupRepository.dedupeKey(item.code, item.station, item.trackingTail, conflict.receivedAt)
+            val mergedTail = item.trackingTail ?: conflict.trackingTail
+            val mergedKey = PickupRepository.dedupeKey(item.code, item.station, mergedTail, conflict.receivedAt)
             val merged = conflict.copy(
                 code = item.code,
                 codeNorm = item.codeNorm,
                 station = item.station,
                 cabinet = item.cabinet ?: conflict.cabinet,
-                trackingTail = item.trackingTail ?: conflict.trackingTail,
+                trackingTail = mergedTail,
                 courier = item.courier ?: conflict.courier,
                 deadline = listOfNotNull(item.deadline, conflict.deadline).maxOrNull(),
                 pickupHint = if (item.deadline != null || conflict.deadline != null) {
@@ -93,10 +95,11 @@ interface PickupDao {
             deleteById(item.id)
             merged.id
         } else {
-            val mergedKey = PickupRepository.dedupeKey(item.code, item.station, item.trackingTail, item.receivedAt)
+            val mergedTail = item.trackingTail ?: conflict.trackingTail
+            val mergedKey = PickupRepository.dedupeKey(item.code, item.station, mergedTail, item.receivedAt)
             val merged = item.copy(
                 cabinet = item.cabinet ?: conflict.cabinet,
-                trackingTail = item.trackingTail ?: conflict.trackingTail,
+                trackingTail = mergedTail,
                 courier = item.courier ?: conflict.courier,
                 deadline = listOfNotNull(item.deadline, conflict.deadline).maxOrNull(),
                 pickupHint = if (item.deadline != null || conflict.deadline != null) {
@@ -115,14 +118,14 @@ interface PickupDao {
     }
 
     /**
-     * 原子 upsert：先按 code 查找（当天时间窗），同码即合并；可带一个更早的兜底时间窗（跨天重复/催取）。
+     * 原子 upsert：先按 codeNorm 查找（当天时间窗），同码即合并；可带一个更早的兜底时间窗（跨天重复/催取）。
      *
      * 判定逻辑：
      *   1. 同 code + 同天 → 交给 onExisting 合并；
      *   2. 同天未命中且提供 fallbackFrom → 在 [fallbackFrom, to] 内再找：
      *      - reminder=true（催取/重发）→ 任意状态均可合并（合并保留原已取/归档状态，不复活）；
      *      - 非提醒 → 仅合并仍为 PENDING/UNCERTAIN 的记录（避免同码新包裹被旧件吞掉）；
-     *   3. 仍无记录 → 插入新条目。
+     *   3. 仍无记录 → 插入新条目；若插入仍撞唯一键（dedupeKey 已存在），回查该行并合并。
      *
      * 合并安全：extras 仅在合并成功后才清理，并把 extras 中非空字段补进结果，
      * 不会出现「合并被跳过但同行已被删」的数据丢失；选 base 时已取/归档状态优先保留。
@@ -136,19 +139,42 @@ interface PickupDao {
         reminder: Boolean = false,
         onExisting: suspend (PickupItem) -> PickupItem?
     ): UpsertResult {
-        var existingList = findByCodeWithin(item.code, from, to)
+        var existingList = findByCodeWithin(item.codeNorm, from, to)
         if (existingList.isEmpty() && fallbackFrom != null && fallbackFrom < from) {
-            val wide = findByCodeWithin(item.code, fallbackFrom, to)
+            val wide = findByCodeWithin(item.codeNorm, fallbackFrom, to)
             existingList = if (reminder) wide else wide.filter {
                 it.status == PickupItem.STATUS_PENDING || it.status == PickupItem.STATUS_UNCERTAIN
             }
         }
         if (existingList.isEmpty()) {
-            val id = upsert(item)
-            return if (id > 0) UpsertResult.Inserted(id) else UpsertResult.Skipped
+            // 兜底：同码窗口未命中，但 dedupeKey 唯一键可能已存在（如历史数据/A+B 码格式差异）
+            val byKey = findByDedupeKey(item.dedupeKey)
+            if (byKey != null && (reminder || byKey.status == PickupItem.STATUS_PENDING ||
+                    byKey.status == PickupItem.STATUS_UNCERTAIN)
+            ) {
+                existingList = listOf(byKey)
+            }
+        }
+        if (existingList.isEmpty()) {
+            return try {
+                val id = upsert(item)
+                if (id > 0) UpsertResult.Inserted(id) else UpsertResult.Skipped
+            } catch (e: SQLiteConstraintException) {
+                // 极端并发下"查→插"仍可能撞唯一索引：回查并合并，避免通知静默丢码
+                val conflict = findByDedupeKey(item.dedupeKey) ?: return UpsertResult.Skipped
+                mergeExisting(conflict, emptyList(), onExisting)
+            }
         }
 
         val (base, extras) = pickBestBase(existingList)
+        return mergeExisting(base, extras, onExisting)
+    }
+
+    private suspend fun mergeExisting(
+        base: PickupItem,
+        extras: List<PickupItem>,
+        onExisting: suspend (PickupItem) -> PickupItem?
+    ): UpsertResult {
         // 先合并：未产生新信息（Skipped）时不删除任何行
         val merged = onExisting(base) ?: return UpsertResult.Skipped
         val enriched = enrichFromExtras(merged, extras)
@@ -224,9 +250,21 @@ interface PickupDao {
     @Query("UPDATE pickup_items SET status = :status, takenAt = NULL, archivedAt = NULL WHERE id = :id")
     suspend fun setStatus(id: Long, status: Int)
 
-    /** 撤销状态变更：仅恢复状态与两个时间戳列，不整行覆盖业务字段 */
-    @Query("UPDATE pickup_items SET status = :status, takenAt = :takenAt, archivedAt = :archivedAt WHERE id = :id")
-    suspend fun restoreStatus(id: Long, status: Int, takenAt: Long?, archivedAt: Long?)
+    /**
+     * 条件撤销状态变更：仅当当前状态仍等于 [expectedStatus] 时恢复状态与两个时间戳列，
+     * 不整行覆盖业务字段；返回更新行数（0 表示期间条目状态已变化、无法撤销）。
+     */
+    @Query(
+        "UPDATE pickup_items SET status = :status, takenAt = :takenAt, archivedAt = :archivedAt " +
+            "WHERE id = :id AND status = :expectedStatus"
+    )
+    suspend fun restoreStatusIfMatches(
+        id: Long,
+        expectedStatus: Int,
+        status: Int,
+        takenAt: Long?,
+        archivedAt: Long?
+    ): Int
 
     /**
      * 标记已取：仅对「待取 / 疑似」状态生效；

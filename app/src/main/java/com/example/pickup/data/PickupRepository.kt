@@ -23,6 +23,9 @@ object PickupRepository {
     /** 跨天同码兜底合并窗口：最近 2 天（配合当天窗口共约 72 小时） */
     private const val CROSS_DAY_FALLBACK_MS = 2L * 24 * 60 * 60 * 1000
 
+    /** 手动录入来源标记：手动录入没有解析截止的能力，合并不允许清空已解析出的截止时间 */
+    const val SOURCE_MANUAL = "manual"
+
     fun dao(context: Context): PickupDao = PickupDatabase.get(context).pickupDao()
 
     /**
@@ -32,14 +35,16 @@ object PickupRepository {
     fun dedupeKey(code: String, station: String, tail: String?, at: Long, zone: ZoneId = ZoneId.systemDefault()): String {
         val day = DAY.format(Instant.ofEpochMilli(at).atZone(zone))
         // 去重时忽略横线差异：1-2-3456 与 123456 视为同一码（展示仍保留原格式）
-        val codeKey = code.trim().lowercase().replace('-', ' ').replace('–', ' ').replace('—', ' ').replace(" ", "")
-        return Hash.sha256("$codeKey|${station.trim()}|${tail.orEmpty()}|$day")
+        return Hash.sha256("${CodeNorm.key(code)}|${station.trim()}|${tail.orEmpty()}|$day")
     }
 
     suspend fun insertIfAbsent(context: Context, parsed: ParseResult, text: NotificationText): Boolean {
         if (parsed.confidence < 0.6f) return false
         val dao = dao(context)
         val zone = ZoneId.systemDefault()
+        val rawHash = Hash.sha256(text.merged.trim())
+        // 用户刚删除的同一条通知（同日重放 / 在栏补偿）不再复活；次日同文案不受影响
+        if (TombstoneStore.isSuppressed(context, rawHash, text.postTime)) return false
         val (from, to) = dayRange(text.postTime, zone)
         val status = if (parsed.confidence >= 0.8f) {
             PickupItem.STATUS_PENDING
@@ -58,20 +63,31 @@ object PickupRepository {
             status = status,
             confidence = parsed.confidence,
             dedupeKey = dedupeKey(parsed.code, parsed.station, parsed.trackingTail, text.postTime),
-            rawHash = Hash.sha256(text.merged.trim()),
+            rawHash = rawHash,
             deadline = parsed.deadlineMillis,
             pickupHint = parsed.pickupHintMillis
         )
         // upsertIfCodeWithin 同一 SQLite 事务内完成 find + (update if exists | insert if absent)，
         // 消除 Repository 层 "先查后插" 的极窄竞态窗口；跨天兜底用于催取/重发或跨午夜重发。
-        val result = dao.upsertIfCodeWithin(
-            item = item,
-            from = from,
-            to = to,
-            fallbackFrom = from - CROSS_DAY_FALLBACK_MS,
-            reminder = parsed.isReminder
-        ) { existing ->
-            mergeIfRicher(existing, parsed, text, zone)
+        val result = try {
+            dao.upsertIfCodeWithin(
+                item = item,
+                from = from,
+                to = to,
+                fallbackFrom = from - CROSS_DAY_FALLBACK_MS,
+                reminder = parsed.isReminder
+            ) { existing ->
+                mergeIfRicher(existing, parsed, text, zone)
+            }
+        } catch (e: SQLiteConstraintException) {
+            // 极端并发下"查→插"仍可能撞唯一索引：回查 dedupeKey 并合并，避免通知静默丢码
+            val conflict = dao.findByDedupeKey(item.dedupeKey)
+            if (conflict != null) {
+                mergeIfRicher(conflict, parsed, text, zone)?.let { dao.updateMergingConflict(it) }
+                PickupDao.UpsertResult.Updated(conflict.id)
+            } else {
+                PickupDao.UpsertResult.Skipped
+            }
         }
         // 无论 insert / update / skip 都刷新采集时间（skip 也是一次有效监听）
         AppSettings.get(context).lastCollectAt = System.currentTimeMillis()
@@ -104,7 +120,7 @@ object PickupRepository {
         promoteToPending = true
     )
 
-    private fun mergeFieldsIfRicher(
+    internal fun mergeFieldsIfRicher(
         existing: PickupItem,
         code: String,
         station: String,
@@ -152,7 +168,8 @@ object PickupRepository {
         val newDeadline = when {
             deadline != null -> if (existing.deadline == null || deadline > existing.deadline) deadline else existing.deadline
             existing.deadline == null -> null
-            confidence > existing.confidence + 0.0001f -> null
+            // 手动录入没有解析截止的能力，不能借 confidence=1f 清掉通知解析出的截止
+            sourcePkg != SOURCE_MANUAL && confidence > existing.confidence + 0.0001f -> null
             else -> existing.deadline
         }
 
@@ -214,7 +231,7 @@ object PickupRepository {
         )
     }
 
-    private fun normalizedCode(code: String): String = code.trim().lowercase()
+    private fun normalizedCode(code: String): String = CodeNorm.key(code)
 
     /** 本地日期的 [起, 止] 毫秒区间（按日历日计算，规避固定 24h 在 DST 时区的偏移） */
     private fun dayRange(at: Long, zone: ZoneId): Pair<Long, Long> {
@@ -256,7 +273,8 @@ object PickupRepository {
         cabinet: String?,
         tail: String?,
         courier: String?,
-        deadline: Long? = null
+        deadline: Long? = null,
+        pickupHintMillis: Long? = null
     ): AddResult {
         val now = System.currentTimeMillis()
         val dao = dao(context)
@@ -269,6 +287,7 @@ object PickupRepository {
         val trimmedCourier = courier?.trim()?.ifBlank { null }
         val (from, to) = dayRange(now, zone)
         val rawHash = Hash.sha256("manual|$trimmedCode|$trimmedStation")
+        val effectiveHint = if (deadline != null) null else pickupHintMillis
         val item = PickupItem(
             code = trimmedCode,
             codeNorm = normalizedCode(trimmedCode),
@@ -276,13 +295,14 @@ object PickupRepository {
             cabinet = trimmedCabinet,
             trackingTail = trimmedTail,
             courier = trimmedCourier,
-            sourcePkg = "manual",
+            sourcePkg = SOURCE_MANUAL,
             receivedAt = now,
             status = PickupItem.STATUS_PENDING,
             confidence = 1f,
             dedupeKey = dedupeKey(trimmedCode, trimmedStation, trimmedTail, now),
             rawHash = rawHash,
-            deadline = deadline
+            deadline = deadline,
+            pickupHint = effectiveHint
         )
         var handledStatus: Int? = null
         val result = try {
@@ -305,11 +325,11 @@ object PickupRepository {
                     cabinet = trimmedCabinet,
                     tail = trimmedTail,
                     courier = trimmedCourier,
-                    sourcePkg = "manual",
+                    sourcePkg = SOURCE_MANUAL,
                     confidence = 1f,
                     rawHash = rawHash,
                     deadline = deadline,
-                    pickupHint = null,
+                    pickupHint = effectiveHint,
                     zone = zone,
                     promoteToPending = true
                 )
@@ -339,10 +359,20 @@ object PickupRepository {
         WidgetRefresher.refresh(context)
     }
 
-    /** 撤销状态变更：仅按变更前的快照恢复状态与时间戳（takenAt/archivedAt），不覆盖业务字段 */
-    suspend fun restoreSnapshot(context: Context, item: PickupItem) {
-        dao(context).restoreStatus(item.id, item.status, item.takenAt, item.archivedAt)
+    /**
+     * 撤销状态变更：仅按变更前的快照恢复状态与时间戳（takenAt/archivedAt），不覆盖业务字段。
+     * 条件更新要求当前状态仍等于 [expectedStatus]，返回 false 表示期间条目已变化、无法撤销。
+     */
+    suspend fun restoreSnapshot(context: Context, item: PickupItem, expectedStatus: Int): Boolean {
+        val changed = dao(context).restoreStatusIfMatches(
+            id = item.id,
+            expectedStatus = expectedStatus,
+            status = item.status,
+            takenAt = item.takenAt,
+            archivedAt = item.archivedAt
+        ) > 0
         WidgetRefresher.refresh(context)
+        return changed
     }
 
     suspend fun confirmUncertain(context: Context, id: Long) {
@@ -372,6 +402,8 @@ object PickupRepository {
             code = trimmedCode,
             codeNorm = normalizedCode(trimmedCode),
             station = normalizedStation,
+            // 有硬截止时一律清空软提示，保证 deadline / pickupHint 互斥
+            pickupHint = if (item.deadline != null) null else item.pickupHint,
             dedupeKey = dedupeKey(trimmedCode, normalizedStation, item.trackingTail, item.receivedAt)
         )
         // updateMergingConflict 在事务内处理与既有记录 dedupeKey 相同的情况（合并而非直接删除），
@@ -382,7 +414,13 @@ object PickupRepository {
     }
 
     suspend fun delete(context: Context, id: Long) {
-        dao(context).deleteById(id)
+        val dao = dao(context)
+        val item = dao.findById(id)
+        if (item != null && item.sourcePkg != SOURCE_MANUAL) {
+            // 记录墓碑：防止通知栏补偿 / 同日重放把用户刚删掉的条目复活
+            TombstoneStore.record(context, item.rawHash, item.receivedAt)
+        }
+        dao.deleteById(id)
         WidgetRefresher.refresh(context)
     }
 

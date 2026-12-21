@@ -26,7 +26,7 @@ class PickupWidgetProvider : AppWidgetProvider() {
 
     override fun onUpdate(context: Context, manager: AppWidgetManager, appWidgetIds: IntArray) {
         // 统一走 refresh，确保样式切换检测与重置逻辑在添加 / 系统更新入口同样生效
-        WidgetRefresher.refresh(context)
+        runAsync(context) { appContext -> WidgetRefresher.refreshNow(appContext) }
     }
 
     override fun onAppWidgetOptionsChanged(
@@ -35,7 +35,9 @@ class PickupWidgetProvider : AppWidgetProvider() {
         appWidgetId: Int,
         newOptions: android.os.Bundle
     ) {
-        WidgetRefresher.render(context, manager, appWidgetId)
+        runAsync(context) { appContext ->
+            WidgetRefresher.render(appContext, AppWidgetManager.getInstance(appContext), appWidgetId)
+        }
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -46,10 +48,11 @@ class PickupWidgetProvider : AppWidgetProvider() {
             ACTION_MARK_TAKEN -> {
                 val itemId = intent.getLongExtra(EXTRA_ITEM_ID, -1L)
                 if (itemId > 0 && intent.getBooleanExtra(EXTRA_OPEN_CONFIRM, false)) {
-                    // 疑似条目：跳到 App 的确认弹窗，由用户核对后决定是否加入待取
+                    // 旧路径（API 26~30 fill-in Intent）携带 EXTRA_OPEN_CONFIRM：跳到 App 确认弹窗
                     runCatchingCancellable {
                         context.startActivity(
                             Intent(context, MainActivity::class.java).apply {
+                                action = MainActivity.ACTION_OPEN_CONFIRM
                                 putExtra(MainActivity.EXTRA_CONFIRM_ITEM_ID, itemId)
                                 addFlags(
                                     Intent.FLAG_ACTIVITY_NEW_TASK or
@@ -59,21 +62,30 @@ class PickupWidgetProvider : AppWidgetProvider() {
                         )
                     }
                 } else if (itemId > 0) {
-                    // 每次都用局部作用域，任务结束即回收，避免静态/实例级 scope 长期持有不取消；
-                    // 协程内必须兜住异常（含 CancellationException 透传），否则未捕获异常会崩溃进程
-                    val pending = goAsync()
-                    val appContext = context.applicationContext
-                    CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-                        try {
-                            runCatchingCancellable { PickupRepository.markTaken(appContext, itemId) }
-                        } finally {
-                            pending.finish()
+                    runAsync(context) { appContext ->
+                        runCatchingCancellable {
+                            PickupRepository.markTaken(appContext, itemId)
                         }
+                        // 接收器 finish 前同步刷新一次，确保小组件立即反映最新状态
+                        WidgetRefresher.refreshNow(appContext)
                     }
                 }
             }
 
-            ACTION_REFRESH -> WidgetRefresher.refresh(context.applicationContext)
+            ACTION_REFRESH -> runAsync(context) { appContext -> WidgetRefresher.refreshNow(appContext) }
+        }
+    }
+
+    /** 在 goAsync 窗口内用 IO 协程完成查库/渲染，避免主线程同步 I/O */
+    private fun runAsync(context: Context, block: suspend (Context) -> Unit) {
+        val pending = goAsync()
+        val appContext = context.applicationContext
+        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+            try {
+                block(appContext)
+            } finally {
+                pending.finish()
+            }
         }
     }
 

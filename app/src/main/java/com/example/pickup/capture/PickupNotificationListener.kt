@@ -37,7 +37,7 @@ class PickupNotificationListener : NotificationListenerService() {
     }
 
     override fun onListenerDisconnected() {
-        ListenerHealth.markDisconnected()
+        ListenerHealth.markDisconnected(this)
         super.onListenerDisconnected()
     }
 

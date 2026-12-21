@@ -67,16 +67,32 @@ fun groupByReceivedDate(
 
 /**
  * 待取列表统一分节（主界面直接渲染分节标题，桌面小组件拍平使用同一结果）：
- * 已逾期（按截止时间升序）优先，其余按 sortPending 排序后再按接收日期分组。
+ * 已逾期（按截止时间升序）→ 即将到期（24 小时内截止，按截止时间升序）→
+ * 其余按 sortPending 排序后再按接收日期分组。
  */
 fun pendingSections(
     items: List<PickupItem>,
     now: Long = System.currentTimeMillis()
 ): List<PickupSection> {
-    val (overdue, rest) = items.partition { it.deadline != null && it.deadline <= now }
+    val soonLimit = now + 24 * 60 * 60 * 1000L
+    val overdue = ArrayList<PickupItem>()
+    val dueSoon = ArrayList<PickupItem>()
+    val rest = ArrayList<PickupItem>()
+    for (item in items) {
+        val deadline = item.deadline
+        when {
+            deadline == null -> rest += item
+            deadline <= now -> overdue += item
+            deadline <= soonLimit -> dueSoon += item
+            else -> rest += item
+        }
+    }
     val result = ArrayList<PickupSection>()
     if (overdue.isNotEmpty()) {
         result += PickupSection("已逾期", overdue.sortedBy { it.deadline ?: Long.MAX_VALUE })
+    }
+    if (dueSoon.isNotEmpty()) {
+        result += PickupSection("即将到期", dueSoon.sortedBy { it.deadline ?: Long.MAX_VALUE })
     }
     result += groupByReceivedDate(sortPending(rest, now), now)
     return result

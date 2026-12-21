@@ -749,39 +749,69 @@ object PickupParser {
      * 无强驿站关键词时按最近逗号截断。
      */
     private fun anchorEnd(raw: String): String {
+        val scoped = selectStationClauses(raw)
         val hit = STRONG_STATION.mapNotNull { kw ->
-            val i = raw.lastIndexOf(kw); if (i >= 0) i + kw.length to kw else null
+            val i = scoped.lastIndexOf(kw); if (i >= 0) i + kw.length to kw else null
         }.maxByOrNull { it.first }
-        if (hit == null) return raw.substringBefore('，').substringBefore(',')
+        if (hit == null) return scoped.substringBefore('，').substringBefore(',')
         val end = hit.first
 
         // —— 场景 1：关键词被括号包裹 ——
         // 例：严店派出所对面(菜鸟驿站旭日东升店) → 向前找最近的起始括号
         val openIdx = listOf(
-            raw.lastIndexOf('(', end),
-            raw.lastIndexOf('（', end)
+            scoped.lastIndexOf('(', end),
+            scoped.lastIndexOf('（', end)
         ).filter { it >= 0 && (end - it) <= 25 }  // 起始括号到关键词起点不超过 25 字符
          .minOrNull()                               // 选最早（最靠前）的那个
         if (openIdx != null) {
-            val openChar = raw[openIdx]
+            val openChar = scoped[openIdx]
             val closeChar = if (openChar == '(') ')' else '）'
-            val closeIdx = raw.indexOf(closeChar, end)
+            val closeIdx = scoped.indexOf(closeChar, end)
             if (closeIdx in openIdx..(openIdx + 40)) {
                 // 完整保留括号配对内容；括号前的方位词（严店派出所对面）也一并保留，
                 // 因为它提供了定位信息，cleanStation 会做最终的括号均衡检查
-                return raw.substring(0, closeIdx + 1)
+                return scoped.substring(0, closeIdx + 1)
             }
         }
 
         // —— 场景 2：关键词后跟括号补充门店（原逻辑）——
-        if (end < raw.length && (raw[end] == '(' || raw[end] == '（')) {
-            val close = if (raw[end] == '(') ')' else '）'
-            val j = raw.indexOf(close, end)
-            if (j in (end + 1)..(end + 16)) return raw.substring(0, j + 1)
+        if (end < scoped.length && (scoped[end] == '(' || scoped[end] == '（')) {
+            val close = if (scoped[end] == '(') ')' else '）'
+            val j = scoped.indexOf(close, end)
+            if (j in (end + 1)..(end + 16)) return scoped.substring(0, j + 1)
         }
 
         // —— 场景 3：无括号 ——
-        return raw.substring(0, end)
+        return scoped.substring(0, end)
+    }
+
+    private val CLAUSE_SEPARATOR = Regex("""[，,。；;]""")
+    private val INSTRUCTION_CLAUSE =
+        Regex("""^(请|可|到|至|去|前往|来|凭|速|及时|尽快|直接|烦请|记得)""")
+
+    /**
+     * 按标点分句，只保留驿站描述部分，避免把后续操作指令并入驿站名：
+     * - 第 1 句始终纳入；
+     * - 从第 2 句起，遇到祈使/取件动作分句（请/可/到/凭/尽快…开头）立即停止；
+     * - 纳入的分句含强驿站关键词时，保留后停止（后续多为取件指令）；
+     * - 例：「东门菜鸟驿站,请到驿站」→「东门菜鸟驿站」；「幸福路,东门菜鸟驿站」原样保留。
+     */
+    private fun selectStationClauses(raw: String): String {
+        if (!CLAUSE_SEPARATOR.containsMatchIn(raw)) return raw
+        val clauses = CLAUSE_SEPARATOR.split(raw).map { it.trim() }
+        if (clauses.isEmpty()) return raw
+        val kept = ArrayList<String>()
+        kept += clauses[0]
+        var hasKeyword = STRONG_STATION.any { clauses[0].contains(it) }
+        for (i in 1 until clauses.size) {
+            if (hasKeyword) break
+            val clause = clauses[i]
+            if (clause.isEmpty()) continue
+            if (INSTRUCTION_CLAUSE.containsMatchIn(clause)) break
+            kept += clause
+            if (STRONG_STATION.any { clause.contains(it) }) hasKeyword = true
+        }
+        return kept.joinToString(",")
     }
 
     /**
@@ -879,10 +909,18 @@ object PickupParser {
         return CABINET_BRANDS.firstOrNull { s.contains(it) }
     }
 
-    /** TAKE_COURIER_REGEX 提取的承运名有效性检查：长度 2~8、无数字、非噪声词 */
+    /** TAKE_COURIER_REGEX 提取的承运名有效性检查：已知承运商白名单优先，其余排除代词/填充词 */
     private val COURIER_NOISE = setOf("尾号", "取件", "取货", "取件码", "快递", "包裹", "快件", "邮件", "运单")
-    private fun validCarrierName(name: String): Boolean =
-        name.length in 2..8 && name.none { it.isDigit() } && name !in COURIER_NOISE
+    private val COURIER_FILLER_PREFIX =
+        Regex("""^(一下|下|会儿?|一会儿?|个|一个|这|那|您|你|我|他|她|它|自己|本人|大家|快递员|东西|物品)""")
+    private fun validCarrierName(name: String): Boolean {
+        if (name in COURIERS) return true
+        if (name.length !in 2..8) return false
+        if (name.any { it.isDigit() }) return false
+        if (name in COURIER_NOISE) return false
+        if (name.endsWith("自己") || name.endsWith("一下")) return false
+        return !COURIER_FILLER_PREFIX.containsMatchIn(name)
+    }
 
     /**
      * 剥离 S02 正则命中里的前置动词（已到/到/至/往/位于/在）。
