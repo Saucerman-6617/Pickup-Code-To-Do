@@ -92,4 +92,9 @@ class PickupWidgetProvider : AppWidgetProvider() {
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         appWidgetIds.forEach { WidgetConfig.delete(context, it) }
     }
+
+    override fun onDisabled(context: Context) {
+        // 最后一个小组件被移除：取消已预约的时间边界闹钟，避免无意义唤醒
+        WidgetRefreshScheduler.cancel(context)
+    }
 }

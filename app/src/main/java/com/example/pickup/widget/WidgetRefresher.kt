@@ -120,14 +120,22 @@ object WidgetRefresher {
     fun refreshNow(context: Context) {
         val manager = AppWidgetManager.getInstance(context)
         val ids = manager.getAppWidgetIds(ComponentName(context, PickupWidgetProvider::class.java))
-        if (ids.isEmpty()) return
-        // 三种样式对应三套不同布局 id（widget_root / _light / _dark）：
-        // 样式切换即布局 id 变化，宿主会重新 inflate 整棵视图树；颜色均来自布局默认值，无需重置动作
-        ids.forEach { id ->
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
-                manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list)
+        if (ids.isEmpty()) {
+            WidgetRefreshScheduler.cancel(context)
+            return
+        }
+        try {
+            // 三种样式对应三套不同布局 id（widget_root / _light / _dark）：
+            // 样式切换即布局 id 变化，宿主会重新 inflate 整棵视图树；颜色均来自布局默认值，无需重置动作
+            ids.forEach { id ->
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) {
+                    manager.notifyAppWidgetViewDataChanged(id, R.id.widget_list)
+                }
+                render(context, manager, id)
             }
-            render(context, manager, id)
+        } finally {
+            // 无论本次渲染是否异常，都按最新数据重排下一个时间节点，避免边界闹钟断链
+            runCatching { WidgetRefreshScheduler.reschedule(context) }
         }
     }
 }

@@ -2,7 +2,7 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.21（versionCode 22）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.22（versionCode 23）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
@@ -27,31 +27,21 @@
 
 ## 📋 更新日志
 
-### v1.1.21（2026-12-21）
+### v1.1.22（2026-12-21）
 
-**稳定性与数据一致性修复（仅修 Bug，不引入新功能）**
+**桌面小组件时间节点自动刷新（非精确闹钟方案）**
 
-🛠️ **数据与去重**
-- 统一同码归一化口径（`CodeNorm`）：忽略大小写、空格与 `- – —` 三种横线，修复带横线取件码合并遗漏；数据库升级 v7，`MIGRATION_6_7` 回填历史 `codeNorm` 与已取但缺少 `takenAt` 的记录
-- 补偿/重放保护：删除通知来源条目后写入 24 小时墓碑（rawHash + 本地日，上限 100 条），仅拦截通知补偿/同日重放，不影响手动添加
-- 合并修复：手动补充信息永不清空已有截止时间；硬截止与软提示互斥，编辑清空截止后不残留软提示；冲突合并使用实际写入的 `trackingTail` 计算 `dedupeKey`；插入撞唯一键时回查合并，避免静默丢码
-
-📅 **时间与解析**
-- 新增「即将到期」分节：24 小时内截止的条目独立分组并按截止时间升序排在日期分组前（主界面与桌面组件共用口径）
-- 修复「今早 / 明早 12 点」未按 00:00 归一；修复「12月30日」中「30日」被误判为 30 天时长（短信模板误写无效日期时安全忽略，不崩溃、不折算）
-- 修复驿站名把「,请到驿站」等后续指令并入（分句感知截断）；「取一下快递 / 取您的快递」不再把填充词或代词当成快递公司
-- MessagingStyle 长会话仅保留末尾 1200 字；整理截止解析注释与不可达分支（判定阈值不变）
-
-🔔 **监听与界面稳定性**
-- 监听断开后自动重绑：权限开启时按 5s / 15s / 30s 最多重试 3 次，连接成功即取消；权限关闭只提示不重试；自检与首页提示区分「未开启 / 已断开（可重新绑定）/ 已连接」
-- 修复旋转或进程重建丢失输入：手动新增与规则编辑改用 ViewModel + SavedStateHandle，编辑条目对话框使用 `rememberSaveable`；组件待确认条目重建后不丢请求
-- 状态操作异常隔离不崩溃；忽略 / 恢复等操作统一支持条件撤销（条目状态已变化时拒绝撤销并提示）；「⋯」菜单忽略与弹窗忽略共用同一撤销逻辑
-- 安全收紧：主界面与小组件配置校验调用 action，拆出 `PackageReplacedReceiver`（`exported=false`），危险正则补充多分支重复检测
-- 桌面组件迁移至 API 31+ `RemoteCollectionItems`（条目上限 100、独立 Immutable 点击 PendingIntent），API 26~30 保留旧 RemoteViewsService 路径；组件刷新在后台线程执行
+⏰ **到点自动变红**
+- 新增时间边界调度 `WidgetRefreshScheduler`：按当前小组件可见条目计算下一个影响展示的节点——待取 / 疑似硬截止 `deadline`（到点变红、切逾期样式并置顶）、待取 `deadline - 24h`（进入「即将到期」排序窗口）、下一个本地零点（「今天 / 昨天」与截止 / 软提示日期格式、相对时间文案切换）
+- 仅预约**最近一个**时间节点的一次性 `AlarmManager.setAndAllowWhileIdle` 非精确闹钟，不轮询、无常驻服务、不新增任何权限；触发后刷新组件并自动预约下一节点
+- 新增 `WidgetBoundaryReceiver`：接收边界闹钟与系统 `TIME_SET` / `TIMEZONE_CHANGED` / `DATE_CHANGED` 广播，刷新全部小组件并重排调度；`exported=false`
+- `WidgetRefresher.refreshNow` 在 `finally` 中统一重排下一次边界，所有现有刷新入口（通知入库、增删改、状态操作、手动刷新、设置切换、每日清理、开机、覆盖安装）自动生效；移除最后一个小组件时取消闹钟；进程冷启动时刷新并恢复调度（抵御强制停止清空闹钟）
 
 🧪 **构建验证**
-- 单元测试 137 个全部通过；Debug / Release 构建与 lint 通过
-- Release（versionCode 22）签名包构建成功，已提交代码并发布至 GitHub Releases
+- 单元测试 147 个全部通过（新增 10 个 `WidgetRefreshSchedulerTest` 时间边界纯函数用例）；Debug / Release 构建与 lint 通过
+- Release（versionCode 23）签名包构建成功
+
+> 说明：非精确闹钟在 Doze / 国产 ROM 省电策略下可能延迟数分钟；将电池策略设为「无限制」可改善准时性
 
 更早版本见 [GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)。
 
@@ -85,7 +75,7 @@
 - **三栏列表** — 待取 / 已取 / 归档分区展示，数量胶囊标识；按「已逾期 / 即将到期 / 今天 / 昨天 / 更早」分组，逾期与临期优先
 - **显式操作 + 滑动** — 右侧主按钮标记已取 / 归档；左滑推进、右滑恢复待取；状态变更均可撤销；「⋯」菜单支持编辑、恢复、归档与删除（删除需确认）
 - **自动流转** — 已取 7 天后自动归档；归档数据默认 30 天后自动清理（可关闭）
-- **桌面小组件** — 4×2 可调整尺寸，条目为迷你卡片且配色与主界面一致（待取冷蓝 / 逾期暖橙 / 疑似紫罗兰 / 已取弱化）；点击待取条目标记已取，点击疑似条目跳转 App 确认弹窗，已取条目不响应点击；支持「小组件主题样式」跟随系统 / 浅色 / 深色，可配置是否显示已取 / 疑似条目
+- **桌面小组件** — 4×2 可调整尺寸，条目为迷你卡片且配色与主界面一致（待取冷蓝 / 逾期暖橙 / 疑似紫罗兰 / 已取弱化）；点击待取条目标记已取，点击疑似条目跳转 App 确认弹窗，已取条目不响应点击；支持「小组件主题样式」跟随系统 / 浅色 / 深色，可配置是否显示已取 / 疑似条目；**到点自动刷新**：硬截止到达自动变红并置顶、进入 24h 临期窗口与跨零点自动更新文案与排序（非精确闹钟，无需额外权限）
 
 ### 隐私与可靠性
 
@@ -162,7 +152,7 @@
 | 数据层 | Room 2.7.2（`@Entity` + `@Dao` + `@Database` + 显式 `Migration`），SharedPreferences 存设置，DataStore 1.1.7 存自定义规则；**每次 schema 升级都提供显式 Migration，不再静默 destructive 清空数据** |
 | 通知监听 | `NotificationListenerService` + `SourceFilter` 三重过滤 |
 | 解析器 | 纯 Kotlin 正则规则链（`RuleSet` + `PickupParser` + `DeadlineParser` + `UserRule`） |
-| 桌面组件 | `AppWidgetProvider` + API 31+ `RemoteCollectionItems`（API 26~30 保留 `RemoteViewsService` / `RemoteViewsFactory`）；主题样式按跟随系统 / 浅色 / 深色拆分独立静态布局，颜色全部写入 XML，不做运行时改色动作 |
+| 桌面组件 | `AppWidgetProvider` + API 31+ `RemoteCollectionItems`（API 26~30 保留 `RemoteViewsService` / `RemoteViewsFactory`）；主题样式按跟随系统 / 浅色 / 深色拆分独立静态布局，颜色全部写入 XML，不做运行时改色动作；`WidgetRefreshScheduler` 以非精确 `setAndAllowWhileIdle` 单次闹钟在截止 / 临期 / 零点等时间节点自动刷新 |
 | 后台任务 | WorkManager 2.10.5，每 24h（6h 弹性窗口）执行归档与清理，无网络/充电约束 |
 | 去重与合并 | **按规范化取件码查找**（当天窗口 + 跨天 72 小时兜底，`codeNorm` 列走复合索引），同码即合并；遗留同码多行先按「保留已取 / 归档 → 信息最全 → 最新」选 base，先合并成功再清理其余行；合并策略统一收敛在 `PickupMergePolicy`；`CodeNorm.key` 统一去除空白与 `- – —` 并小写，`dedupeKey = SHA-256(codeNorm + station + trackingTail + yyyyMMdd)` 作唯一索引兜底，插入使用 ABORT 防 REPLACE 换主键，编辑后重算键冲突时事务内互补合并并优先保留已取 / 归档行；数据库 v7，含显式 `MIGRATION_1_2`～`MIGRATION_6_7`；删除通知来源条目写入 24 小时墓碑拦截补偿重放 |
 
@@ -172,7 +162,7 @@
 
 ```
 app/src/main/java/com/example/pickup/
-├── App.kt                     # Application 入口，初始化设置与清理任务
+├── App.kt                     # Application 入口，初始化设置、清理任务与小组件刷新/时间边界调度
 ├── capture/                   # 通知监听模块
 │   ├── PickupNotificationListener.kt
 │   ├── SourceFilter.kt        # 负面词 / 正面词 / 取件码信号三重过滤
@@ -211,6 +201,8 @@ app/src/main/java/com/example/pickup/
 │   ├── PickupWidgetService.kt # API 26~30 旧 RemoteViewsService 路径
 │   ├── WidgetItemRenderer.kt  # 数据加载 / 条目渲染 / API 31+ 点击 PendingIntent
 │   ├── WidgetRefresher.kt     # API 31+ RemoteCollectionItems 新路径与刷新
+│   ├── WidgetRefreshScheduler.kt # 时间边界计算与 setAndAllowWhileIdle 单次闹钟调度
+│   ├── WidgetBoundaryReceiver.kt # 边界闹钟 / 系统时间变更接收器
 │   ├── WidgetTheme.kt         # 主题样式与布局 / 颜色资源选择
 │   └── WidgetConfigActivity.kt
 ├── work/
@@ -227,7 +219,8 @@ app/src/test/java/com/example/pickup/
 ├── DeadlineParserTest.kt      # 截止时间与到达时间区分、费率 / 提前量过滤、今早/明早与日期/时长歧义回归
 ├── UserRuleParserTest.kt      # 自定义规则解析、捕获组、规则编解码与危险正则校验
 ├── PickupDisplayTest.kt       # 主页 / 小组件排序、「即将到期」分节与信息条文案一致性
-└── DataRegressionTest.kt      # CodeNorm / 墓碑 / 合并不变量 / 长会话截尾 / 危险正则纯函数回归
+├── DataRegressionTest.kt      # CodeNorm / 墓碑 / 合并不变量 / 长会话截尾 / 危险正则纯函数回归
+└── WidgetRefreshSchedulerTest.kt # 小组件时间边界：截止、临期 24h、本地零点与边界过滤
 ```
 
 ---
@@ -312,13 +305,14 @@ keyPassword=******
 
 ## 🧪 测试
 
-`app/src/test/java/com/example/pickup/` 覆盖 **137 个单测全部通过**：
+`app/src/test/java/com/example/pickup/` 覆盖 **147 个单测全部通过**：
 
 - `PickupParserCasesTest.kt`（80 个）：《快递取件码解析_测试用例集_优化版》56 条文档用例（丰巢柜机、菜鸟 / 连锁驿站、社区代收点、自营网点、快递员个人号、复杂边界与诈骗样本）+ T 系列解析回归 + C 系列批量回归（多码提取、去重合并、来源过滤、驿站名清洗、运单尾号、截止时间与置信度、柜机品牌兜底、多码独立字段、HARD / SOFT 软硬截止、BUG-02 驿站分句截断、BUG-03 快递填充词过滤等）
 - `DeadlineParserTest.kt`（33 个）：到达时间与截止时间区分、今日到达 + 今日截止、费率（0.5 元 / 12 小时）与提前量（提前 1 天送达）过滤、绝对日期、营业时间范围、HARD / SOFT 判定、今早 / 明早 12 点归一、「12月30日」与无效日期边界、用户 hint 等
 - `UserRuleParserTest.kt`（8 个）：用户规则短数字码放行、驿站 / 截止捕获组生效、越界分组回退、规则编解码转义往返、危险嵌套量词与非法正则校验、合并策略（保留已取 / 归档、更高置信才清截止、通用驿站判别等）
 - `PickupDisplayTest.kt`（6 个）：待取分节排序（已逾期 → 即将到期 → 今天 → 昨天 → 更早）、小组件拍平顺序一致性、临期节优先于日期分组、截止徽章与软提示文案、`DisplayText.meta`「未知快递公司」占位顺序、相对时间
 - `DataRegressionTest.kt`（10 个）：`CodeNorm` 同码归一化、`dedupeKey` 横线无关、墓碑 TTL / 容量 / 同本地日限制、手动合并保留截止 / 非手动高置信清截止 / 硬截止与软提示互斥、长会话末尾 1200 字截尾、多分支重复危险正则
+- `WidgetRefreshSchedulerTest.kt`（10 个）：空列表返回 null、当天截止、临期 24h 窗口起点、远未来先排零点、已逾期 / 已取 / 归档忽略、疑似仅按截止不参与临期、多条目取最早边界、边界等于当前时间忽略、仅已取仍排零点
 - 统一模拟接收时间 `2026-11-30 15:00`（Asia/Shanghai），避免相对时间用例随运行日期漂移
 
 ```powershell
@@ -336,7 +330,7 @@ keyPassword=******
 在权限自检中按提示允许自启动、将电池策略设为「无限制」，并关闭系统的省电优化。
 
 **小组件空白或没有更新？**
-确认 App 内已有待取数据、设置中「显示已取包裹 / 显示疑似待确认」开关符合预期，然后点击组件右上角刷新，或重新添加组件。
+确认 App 内已有待取数据、设置中「显示已取包裹 / 显示疑似待确认」开关符合预期，然后点击组件右上角刷新，或重新添加组件。小组件会在数据变化、手动刷新以及硬截止到达 / 进入 24h 临期 / 本地零点等时间节点自动刷新；若刚到时间点未变化，可能是系统省电或 Doze 延迟（将电池策略设为「无限制」可改善），也可点击刷新立即更新。
 
 **某类取件通知没有被识别？**
 在「解析规则管理」中查看内置规则覆盖情况；如格式特殊，可添加自定义规则（匹配正则 + 取件码捕获组）。自检面板的「最近采集」可帮助判断通知是否被监听到。

@@ -121,6 +121,17 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- 小组件时间边界闹钟（显式 PendingIntent）与系统时间/时区/日期变更：刷新组件并重排下一节点 -->
+        <receiver
+            android:name=".widget.WidgetBoundaryReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.intent.action.DATE_CHANGED" />
+            </intent-filter>
+        </receiver>
     </application>
 
 </manifest>
