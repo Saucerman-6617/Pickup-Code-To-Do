@@ -772,5 +772,7 @@ object License {
         • Google Material Components — Apache 2.0
         • Kotlin Standard Library — Apache 2.0
         • IconPark 图标库（bytedance）— Apache 2.0
+
+        包裹类型图标来自 IconPark（https://github.com/bytedance/IconPark），Apache License 2.0。
     """.trimIndent()
 }

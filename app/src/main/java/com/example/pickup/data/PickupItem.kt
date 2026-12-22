@@ -46,7 +46,12 @@ data class PickupItem(
     /** 标记为"已取"的时间戳（用于归档计时）；null 表示未取 */
     val takenAt: Long? = null,
     /** 标记为"已归档"的时间戳（用于清理计时）；null 表示未归档 */
-    val archivedAt: Long? = null
+    val archivedAt: Long? = null,
+    /**
+     * 包裹类型图标 key（ParcelIcon.key）；null 表示未选择，展示默认快递图标。
+     * 仅用于展示，不参与 dedupeKey / rawHash / 合并判定。
+     */
+    val iconId: String? = null
 ) {
     companion object {
         const val STATUS_PENDING = 0

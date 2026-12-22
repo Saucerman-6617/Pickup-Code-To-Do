@@ -2,7 +2,7 @@
 
 一款专注的 Android 取件码管理工具：自动监听快递通知识别取件码，也支持手动填写与剪贴板导入，统一收纳到「待取 / 已取 / 归档」列表，并可通过桌面小组件一键标记已取。全程离线，解析结果只保存在本机。
 
-> v1.1.22（versionCode 23）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
+> v1.1.23（versionCode 24）· minSdk 26 · targetSdk 36 · Kotlin 2.4.10 · Jetpack Compose Material3 · Room · WorkManager
 
 [![Release](https://img.shields.io/github/v/release/Saucerman-6617/Pickup-Code-To-Do?display_name=tag)](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)
 [![License](https://img.shields.io/github/license/Saucerman-6617/Pickup-Code-To-Do)](./LICENSE)
@@ -27,21 +27,29 @@
 
 ## 📋 更新日志
 
-### v1.1.22（2026-12-21）
+### v1.1.23（2026-12-22）
 
-**桌面小组件时间节点自动刷新（非精确闹钟方案）**
+**包裹类型图标**
 
-⏰ **到点自动变红**
-- 新增时间边界调度 `WidgetRefreshScheduler`：按当前小组件可见条目计算下一个影响展示的节点——待取 / 疑似硬截止 `deadline`（到点变红、切逾期样式并置顶）、待取 `deadline - 24h`（进入「即将到期」排序窗口）、下一个本地零点（「今天 / 昨天」与截止 / 软提示日期格式、相对时间文案切换）
-- 仅预约**最近一个**时间节点的一次性 `AlarmManager.setAndAllowWhileIdle` 非精确闹钟，不轮询、无常驻服务、不新增任何权限；触发后刷新组件并自动预约下一节点
-- 新增 `WidgetBoundaryReceiver`：接收边界闹钟与系统 `TIME_SET` / `TIMEZONE_CHANGED` / `DATE_CHANGED` 广播，刷新全部小组件并重排调度；`exported=false`
-- `WidgetRefresher.refreshNow` 在 `finally` 中统一重排下一次边界，所有现有刷新入口（通知入库、增删改、状态操作、手动刷新、设置切换、每日清理、开机、覆盖安装）自动生效；移除最后一个小组件时取消闹钟；进程冷启动时刷新并恢复调度（抵御强制停止清空闹钟）
+🎨 **卡片图标**
+- 新增 12 个包裹类型图标：默认（快递）+ 生鲜、文件、数码、服饰、药品、日用、零食、礼品、大件、美妆、宠物；图标来自 IconPark 线框风格（Apache 2.0），转换为本地 Android Vector
+- 待取 / 疑似卡片在取件码左侧显示 20dp 透明底类型色图标，已取 / 归档卡片显示 18dp 并保留类型色不灰化；颜色按浅色 700 系 / 深色高亮系随 App 主题模式切换（与 `PickupTheme` 同源，不使用系统深浅判定）
+- 未选择类型时统一显示默认灰蓝快递图标；未知或旧类型 key 自动回退默认，不崩溃
+
+📝 **选择入口与弹窗**
+- 长按卡片或点右侧「⋯」打开同一 `ItemMenu`，在「编辑」上方新增「更换图标」（默认图标时同样显示「更换图标」）
+- 「包裹类型」弹窗 4 列 × 3 行共 12 格，当前类型高亮蓝描边 + 对勾；点选即保存并关闭，无确定按钮、无撤销；点「默认」清空类型恢复默认图标
+- 旋转 / 进程重建保留弹窗目标（`rememberSaveable`），条目在弹窗期间被删除 / 合并时自动关闭；保存失败保留弹窗并提示「保存失败，请重试」
+
+💾 **数据与合并保留**
+- `PickupItem` 新增 `iconId: String? = null`（仅展示用，不参与 `dedupeKey` / `codeNorm` / `rawHash`）；数据库 v7 → v8，`MIGRATION_7_8` 仅 `ALTER TABLE ADD COLUMN iconId TEXT`，存量数据全部显示默认图标
+- 新增专用写入通道 `PickupRepository.setIcon`（`UPDATE pickup_items SET iconId = :iconId WHERE id = :id`），不走 `update()`，不重算去重键、不触发跨行合并
+- 图标在通知入库、手动新增、同码合并、编辑字段、状态流转与撤销中均保留；编辑冲突合并优先本次编辑行图标、其次冲突行；`enrichFromExtras` 补字段时保留 base 图标并纳入变更判断
+- 桌面小组件、编辑弹窗、手动新增页面本期不变；README 与开源许可证页补充 IconPark Apache-2.0 署名
 
 🧪 **构建验证**
-- 单元测试 147 个全部通过（新增 10 个 `WidgetRefreshSchedulerTest` 时间边界纯函数用例）；Debug / Release 构建与 lint 通过
-- Release（versionCode 23）签名包构建成功
-
-> 说明：非精确闹钟在 Doze / 国产 ROM 省电策略下可能延迟数分钟；将电池策略设为「无限制」可改善准时性
+- 单元测试 155 个全部通过（新增 8 个 `ParcelIconTest` 注册表用例）；Debug / Release 构建与 lint 通过
+- Release（versionCode 24）签名包构建成功
 
 更早版本见 [GitHub Releases](https://github.com/Saucerman-6617/Pickup-Code-To-Do/releases)。
 
@@ -74,6 +82,7 @@
 
 - **三栏列表** — 待取 / 已取 / 归档分区展示，数量胶囊标识；按「已逾期 / 即将到期 / 今天 / 昨天 / 更早」分组，逾期与临期优先
 - **显式操作 + 滑动** — 右侧主按钮标记已取 / 归档；左滑推进、右滑恢复待取；状态变更均可撤销；「⋯」菜单支持编辑、恢复、归档与删除（删除需确认）
+- **包裹类型图标** — 长按卡片或点「⋯」→「更换图标」选择 12 种包裹类型之一（默认快递 + 生鲜、文件、数码、服饰、药品、日用、零食、礼品、大件、美妆、宠物）；卡片取件码左侧显示透明底类型色图标（待取 / 疑似 20dp，已取 / 归档 18dp 且不灰化），未设置时显示默认灰蓝快递图标；编辑、同码合并与状态流转均保留已选图标，未知 key 回退默认；桌面小组件本期不显示图标
 - **自动流转** — 已取 7 天后自动归档；归档数据默认 30 天后自动清理（可关闭）
 - **桌面小组件** — 4×2 可调整尺寸，条目为迷你卡片且配色与主界面一致（待取冷蓝 / 逾期暖橙 / 疑似紫罗兰 / 已取弱化）；点击待取条目标记已取，点击疑似条目跳转 App 确认弹窗，已取条目不响应点击；支持「小组件主题样式」跟随系统 / 浅色 / 深色，可配置是否显示已取 / 疑似条目；**到点自动刷新**：硬截止到达自动变红并置顶、进入 24h 临期窗口与跨零点自动更新文案与排序（非精确闹钟，无需额外权限）
 
@@ -102,7 +111,8 @@
 
 - 顶部标题栏提供「手动添加」与「设置」入口
 - 三个分区：**待取**、**已取**、**归档**，数量以胶囊显示；驿站未知或置信度较低的条目以紫罗兰卡片集中展示在待取区的「疑似待确认」分节
-- 取件码大字居左，右侧为显式操作按钮与「⋯」更多菜单；下方为驿站名、尾号 / 快递等辅助信息、截止时间徽章与右对齐时间
+- 卡片首行最左为包裹类型图标（默认灰蓝快递图标，可在「⋯」菜单「更换图标」中选择 12 种类型，点选即保存），其右侧为取件码大字、显式操作按钮与「⋯」更多菜单；下方为驿站名、尾号 / 快递等辅助信息、截止时间徽章与右对齐时间
+- 长按卡片与点「⋯」打开同一菜单；已取 / 归档卡片首行同样显示 18dp 类型色图标且保留原类型色，可在菜单中更换图标
 - 待取左滑「已取」、已取左滑「归档」，右滑「恢复待取」；每次状态变更可通过 Snackbar 撤销；删除需弹窗确认
 - 待取按「已逾期 / 即将到期 / 今天 / 昨天 / 更早」分组，逾期卡片使用暖橙渐变样式与逾期徽章，桌面小组件对应条目圆点变红
 - 疑似条目以紫罗兰卡片单独分节，点「确认」胶囊打开确认弹窗，弹窗内可修改、忽略（可撤销）或「确认加入待取」
@@ -149,12 +159,12 @@
 |------|------|
 | 语言 / 构建 | Kotlin 2.4.10、AGP 9.5.1、KSP 2.3.14、Gradle 9.9.3（Wrapper 走腾讯云镜像） |
 | UI | Jetpack Compose（BOM 2025.10.01）+ Material3，Compose Material Icons |
-| 数据层 | Room 2.7.2（`@Entity` + `@Dao` + `@Database` + 显式 `Migration`），SharedPreferences 存设置，DataStore 1.1.7 存自定义规则；**每次 schema 升级都提供显式 Migration，不再静默 destructive 清空数据** |
+| 数据层 | Room 2.7.2（`@Entity` + `@Dao` + `@Database` + 显式 `Migration`），SharedPreferences 存设置，DataStore 1.1.7 存自定义规则；**每次 schema 升级都提供显式 Migration，不再静默 destructive 清空数据**；`iconId` 仅通过专用 `UPDATE ... SET iconId` 写入，不经过整行更新 / 合并逻辑 |
 | 通知监听 | `NotificationListenerService` + `SourceFilter` 三重过滤 |
 | 解析器 | 纯 Kotlin 正则规则链（`RuleSet` + `PickupParser` + `DeadlineParser` + `UserRule`） |
 | 桌面组件 | `AppWidgetProvider` + API 31+ `RemoteCollectionItems`（API 26~30 保留 `RemoteViewsService` / `RemoteViewsFactory`）；主题样式按跟随系统 / 浅色 / 深色拆分独立静态布局，颜色全部写入 XML，不做运行时改色动作；`WidgetRefreshScheduler` 以非精确 `setAndAllowWhileIdle` 单次闹钟在截止 / 临期 / 零点等时间节点自动刷新 |
 | 后台任务 | WorkManager 2.10.5，每 24h（6h 弹性窗口）执行归档与清理，无网络/充电约束 |
-| 去重与合并 | **按规范化取件码查找**（当天窗口 + 跨天 72 小时兜底，`codeNorm` 列走复合索引），同码即合并；遗留同码多行先按「保留已取 / 归档 → 信息最全 → 最新」选 base，先合并成功再清理其余行；合并策略统一收敛在 `PickupMergePolicy`；`CodeNorm.key` 统一去除空白与 `- – —` 并小写，`dedupeKey = SHA-256(codeNorm + station + trackingTail + yyyyMMdd)` 作唯一索引兜底，插入使用 ABORT 防 REPLACE 换主键，编辑后重算键冲突时事务内互补合并并优先保留已取 / 归档行；数据库 v7，含显式 `MIGRATION_1_2`～`MIGRATION_6_7`；删除通知来源条目写入 24 小时墓碑拦截补偿重放 |
+| 去重与合并 | **按规范化取件码查找**（当天窗口 + 跨天 72 小时兜底，`codeNorm` 列走复合索引），同码即合并；遗留同码多行先按「保留已取 / 归档 → 信息最全 → 最新」选 base，先合并成功再清理其余行；合并策略统一收敛在 `PickupMergePolicy`；`CodeNorm.key` 统一去除空白与 `- – —` 并小写，`dedupeKey = SHA-256(codeNorm + station + trackingTail + yyyyMMdd)` 作唯一索引兜底，插入使用 ABORT 防 REPLACE 换主键，编辑后重算键冲突时事务内互补合并并优先保留已取 / 归档行；数据库 v8，含显式 `MIGRATION_1_2`～`MIGRATION_7_8`；包裹类型 `iconId` 不参与去重与合并判定，合并时保留（冲突合并优先编辑行图标）；删除通知来源条目写入 24 小时墓碑拦截补偿重放 |
 
 ---
 
@@ -172,9 +182,10 @@ app/src/main/java/com/example/pickup/
 ├── data/                      # 数据层
 │   ├── PickupItem.kt          # Room Entity（状态 0待取 / 1已取 / 2归档 / 3疑似）
 │   ├── PickupDao.kt
-│   ├── PickupDatabase.kt      # Room v7，显式 Migration 1→7，exportSchema 导出 JSON
-│   ├── PickupRepository.kt    # 归档 / 清理 / 去重入库 / 手动新增 / 墓碑写入
+│   ├── PickupDatabase.kt      # Room v8，显式 Migration 1→8，exportSchema 导出 JSON
+│   ├── PickupRepository.kt    # 归档 / 清理 / 去重入库 / 手动新增 / 墓碑写入 / 图标专用写入
 │   ├── PickupMergePolicy.kt   # 合并去重共享策略（驿站判别、信息量打分、字段合并）
+│   ├── ParcelIcon.kt          # 包裹类型图标注册表（默认 + 11 类型：key / 标签 / 颜色 / drawable）
 │   ├── CodeNorm.kt            # 取件码归一化口径（去空白与三种横线、小写）
 │   ├── TombstoneStore.kt      # 删除墓碑（rawHash + 本地日，24h，上限 100）
 │   ├── PickupDisplay.kt       # 主页与小组件共享分节排序与截止徽章文案
@@ -189,7 +200,8 @@ app/src/main/java/com/example/pickup/
 │   ├── UserRuleCompiler.kt    # 自定义规则预编译缓存与安全校验
 │   └── UserRuleStore.kt
 ├── ui/                        # Compose UI
-│   ├── MainActivity.kt        # 三栏列表、疑似确认与卡片操作
+│   ├── MainActivity.kt        # 三栏列表、疑似确认、包裹类型入口与卡片操作
+│   ├── IconPickerDialog.kt    # 「包裹类型」4×3 选择弹窗与主题同源取色
 │   ├── PermissionGuideActivity.kt
 │   ├── RuleManageActivity.kt
 │   ├── SettingsActivity.kt
@@ -220,7 +232,8 @@ app/src/test/java/com/example/pickup/
 ├── UserRuleParserTest.kt      # 自定义规则解析、捕获组、规则编解码与危险正则校验
 ├── PickupDisplayTest.kt       # 主页 / 小组件排序、「即将到期」分节与信息条文案一致性
 ├── DataRegressionTest.kt      # CodeNorm / 墓碑 / 合并不变量 / 长会话截尾 / 危险正则纯函数回归
-└── WidgetRefreshSchedulerTest.kt # 小组件时间边界：截止、临期 24h、本地零点与边界过滤
+├── WidgetRefreshSchedulerTest.kt # 小组件时间边界：截止、临期 24h、本地零点与边界过滤
+└── data/ParcelIconTest.kt     # 包裹类型注册表：数量、key/label 唯一、回退默认、持久化值与颜色不透明
 ```
 
 ---
@@ -260,7 +273,7 @@ app/src/test/java/com/example/pickup/
 - **无网络权限**：`AndroidManifest` 中无 `INTERNET`，同时移除 `ACCESS_NETWORK_STATE` / `FOREGROUND_SERVICE` / `WAKE_LOCK`
 - **最小权限**：仅声明开机广播 `RECEIVE_BOOT_COMPLETED` 与桌面组件相关权限，不申请短信、位置、联系人；小组件自定义 action 额外使用签名级权限 `com.example.pickup.permission.WIDGET_ACTION`，阻止第三方应用伪造广播篡改取件状态
 - **自动备份关闭**：`android:allowBackup="false"`、`fullBackupContent="false"`，并提供 `data_extraction_rules`
-- **去重安全**：唯一索引 `dedupeKey` 防止重复入库；数据库当前为 v7，每次 schema 升级均提供显式 `Migration`（v1→v2 补 `deadline` 列、v2→v3 移除死字段 `address`、v3→v4 补 `takenAt / archivedAt` 列、v4→v5 补 `codeNorm` 列与同码复合索引、v5→v6 补 `pickupHint` 列、v6→v7 回填 `codeNorm` 与已取 `takenAt`），不做 destructive 清空
+- **去重安全**：唯一索引 `dedupeKey` 防止重复入库；数据库当前为 v8，每次 schema 升级均提供显式 `Migration`（v1→v2 补 `deadline` 列、v2→v3 移除死字段 `address`、v3→v4 补 `takenAt / archivedAt` 列、v4→v5 补 `codeNorm` 列与同码复合索引、v5→v6 补 `pickupHint` 列、v6→v7 回填 `codeNorm` 与已取 `takenAt`、v7→v8 补 `iconId` 列），不做 destructive 清空
 
 ---
 
@@ -305,7 +318,7 @@ keyPassword=******
 
 ## 🧪 测试
 
-`app/src/test/java/com/example/pickup/` 覆盖 **147 个单测全部通过**：
+`app/src/test/java/com/example/pickup/` 覆盖 **155 个单测全部通过**：
 
 - `PickupParserCasesTest.kt`（80 个）：《快递取件码解析_测试用例集_优化版》56 条文档用例（丰巢柜机、菜鸟 / 连锁驿站、社区代收点、自营网点、快递员个人号、复杂边界与诈骗样本）+ T 系列解析回归 + C 系列批量回归（多码提取、去重合并、来源过滤、驿站名清洗、运单尾号、截止时间与置信度、柜机品牌兜底、多码独立字段、HARD / SOFT 软硬截止、BUG-02 驿站分句截断、BUG-03 快递填充词过滤等）
 - `DeadlineParserTest.kt`（33 个）：到达时间与截止时间区分、今日到达 + 今日截止、费率（0.5 元 / 12 小时）与提前量（提前 1 天送达）过滤、绝对日期、营业时间范围、HARD / SOFT 判定、今早 / 明早 12 点归一、「12月30日」与无效日期边界、用户 hint 等
@@ -313,6 +326,7 @@ keyPassword=******
 - `PickupDisplayTest.kt`（6 个）：待取分节排序（已逾期 → 即将到期 → 今天 → 昨天 → 更早）、小组件拍平顺序一致性、临期节优先于日期分组、截止徽章与软提示文案、`DisplayText.meta`「未知快递公司」占位顺序、相对时间
 - `DataRegressionTest.kt`（10 个）：`CodeNorm` 同码归一化、`dedupeKey` 横线无关、墓碑 TTL / 容量 / 同本地日限制、手动合并保留截止 / 非手动高置信清截止 / 硬截止与软提示互斥、长会话末尾 1200 字截尾、多分支重复危险正则
 - `WidgetRefreshSchedulerTest.kt`（10 个）：空列表返回 null、当天截止、临期 24h 窗口起点、远未来先排零点、已逾期 / 已取 / 归档忽略、疑似仅按截止不参与临期、多条目取最早边界、边界等于当前时间忽略、仅已取仍排零点
+- `data/ParcelIconTest.kt`（8 个）：12 项注册表数量、key 与 label 唯一、`byKey` 空值 / 未知 key 回退默认、`persistKey` 默认返回 null、颜色 alpha 不透明
 - 统一模拟接收时间 `2026-11-30 15:00`（Asia/Shanghai），避免相对时间用例随运行日期漂移
 
 ```powershell
@@ -346,3 +360,8 @@ keyPassword=******
 ## 📜 License
 
 [Apache License 2.0](./LICENSE)
+
+### 图标来源
+
+包裹类型图标来自 [IconPark](https://github.com/bytedance/IconPark)（Apache License 2.0），
+已转换为 Android Vector Drawable 并以单色着色方式使用。

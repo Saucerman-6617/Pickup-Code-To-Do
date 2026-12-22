@@ -219,6 +219,12 @@ private val LocalPickupExtraColors = staticCompositionLocalOf { LightExtraColors
 @Composable
 fun pickupColors(): PickupExtraColors = LocalPickupExtraColors.current
 
+private val LocalPickupDark = staticCompositionLocalOf { false }
+
+/** 当前是否深色主题（与 PickupTheme 的 useDark 同源） */
+@Composable
+fun isPickupDark(): Boolean = LocalPickupDark.current
+
 // ============================================================
 // 主题模式常量
 // ============================================================
@@ -315,7 +321,8 @@ fun PickupTheme(
         ?: com.example.pickup.data.AppSettings.get(context).themeMode
     val useDark = isDarkTheme(context, mode)
     CompositionLocalProvider(
-        LocalPickupExtraColors provides if (useDark) DarkExtraColors else LightExtraColors
+        LocalPickupExtraColors provides if (useDark) DarkExtraColors else LightExtraColors,
+        LocalPickupDark provides useDark
     ) {
         MaterialTheme(
             colorScheme = if (useDark) PickupDarkColorScheme else PickupLightColorScheme,

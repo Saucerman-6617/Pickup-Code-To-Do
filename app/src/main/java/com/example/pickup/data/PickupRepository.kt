@@ -347,6 +347,19 @@ object PickupRepository {
         }
     }
 
+    /**
+     * 仅保存包裹类型图标（null = 默认）。
+     * 不走 update()：update() 会重算 codeNorm/dedupeKey 并触发 updateMergingConflict 跨行合并，
+     * 仅改图标不需要也不应该经过那条路径。
+     * @return false 表示条目已不存在（被删除/合并），调用方直接关闭弹窗即可，不提示错误
+     */
+    suspend fun setIcon(context: Context, id: Long, iconId: String?): Boolean {
+        val normalized = ParcelIcon.persistKey(ParcelIcon.byKey(iconId))
+        val rows = dao(context).setIcon(id, normalized)
+        runCatchingCancellable { WidgetRefresher.refresh(context) }
+        return rows > 0
+    }
+
     suspend fun markTaken(context: Context, id: Long) {
         val dao = dao(context)
         // 仅待取/疑似可标记已取：已取条目重复点击不会重置 takenAt，归档条目也不会被改回已取
