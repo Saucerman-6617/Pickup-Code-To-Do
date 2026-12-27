@@ -47,6 +47,13 @@ interface PickupDao {
     suspend fun findById(id: Long): PickupItem?
 
     /**
+     * 仅更新包裹类型图标列：不重算 dedupeKey、不触碰状态与其它字段。
+     * 返回受影响行数（0 表示条目已被删除/合并）。
+     */
+    @Query("UPDATE pickup_items SET iconId = :iconId WHERE id = :id")
+    suspend fun setIcon(id: Long, iconId: String?): Int
+
+    /**
      * 普通插入：仅在确认无同码记录时调用；使用 ABORT 而非 REPLACE，
      * 避免唯一键命中时静默删除旧行并更换自增 id（历史 REPLACE 会丢字段且 id 变化）。
      */
@@ -88,6 +95,7 @@ interface PickupDao {
                     item.pickupHint ?: conflict.pickupHint
                 },
                 note = item.note ?: conflict.note,
+                iconId = item.iconId ?: conflict.iconId,
                 confidence = maxOf(item.confidence, conflict.confidence),
                 dedupeKey = mergedKey
             )
@@ -108,6 +116,7 @@ interface PickupDao {
                     item.pickupHint ?: conflict.pickupHint
                 },
                 note = item.note ?: conflict.note,
+                iconId = item.iconId ?: conflict.iconId,
                 confidence = maxOf(item.confidence, conflict.confidence),
                 dedupeKey = mergedKey
             )
@@ -207,6 +216,7 @@ interface PickupDao {
         var deadline = base.deadline
         var station = base.station
         var confidence = base.confidence
+        val iconId = base.iconId ?: extras.firstNotNullOfOrNull { it.iconId }
         for (e in extras) {
             if (courier.isNullOrBlank() && !e.courier.isNullOrBlank()) courier = e.courier
             if (tail.isNullOrBlank() && !e.trackingTail.isNullOrBlank()) tail = e.trackingTail
@@ -221,7 +231,8 @@ interface PickupDao {
             confidence = maxOf(confidence, e.confidence)
         }
         val changed = courier != base.courier || tail != base.trackingTail || cabinet != base.cabinet ||
-            deadline != base.deadline || station != base.station || confidence != base.confidence
+            deadline != base.deadline || station != base.station || confidence != base.confidence ||
+            iconId != base.iconId
         if (!changed) return base
         val newKey = if (station != base.station || tail != base.trackingTail) {
             PickupRepository.dedupeKey(base.code, station, tail, base.receivedAt)
@@ -235,6 +246,7 @@ interface PickupDao {
             deadline = deadline,
             station = station,
             confidence = confidence,
+            iconId = iconId,
             dedupeKey = newKey
         )
     }

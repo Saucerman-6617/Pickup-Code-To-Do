@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 7, exportSchema = true)
+@Database(entities = [PickupItem::class], version = 8, exportSchema = true)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -132,6 +132,13 @@ abstract class PickupDatabase : RoomDatabase() {
             }
         }
 
+        /** v7 → v8：新增 iconId 列（包裹类型图标 key，NULL = 默认） */
+        private val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN iconId TEXT")
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -141,7 +148,7 @@ abstract class PickupDatabase : RoomDatabase() {
                 )
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
-                        MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7
+                        MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
                     )
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
                     // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。

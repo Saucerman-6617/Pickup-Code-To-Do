@@ -98,6 +98,7 @@ import com.example.pickup.R
 import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
 import com.example.pickup.data.OpMode
+import com.example.pickup.data.ParcelIcon
 import com.example.pickup.data.PickupDatabase
 import com.example.pickup.data.PickupItem
 import com.example.pickup.data.PickupRepository
@@ -309,8 +310,25 @@ private fun MainScreen(
     var editFromConfirm by remember { mutableStateOf(false) }
     var confirming by remember { mutableStateOf<PickupItem?>(null) }
     var deleting by remember { mutableStateOf<PickupItem?>(null) }
+    var iconPickerItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var iconSaving by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+
+    // 条目随 Room Flow 实时解析，保证高亮与最新落库值一致
+    val iconPickerItem = iconPickerItemId?.let { id -> items.firstOrNull { it.id == id } }
+    LaunchedEffect(iconPickerItemId, itemsState) {
+        val id = iconPickerItemId
+        if (id != null && itemsState != null && items.none { it.id == id }) {
+            iconPickerItemId = null
+            iconSaving = false
+        }
+    }
+    val openIconPicker: (PickupItem) -> Unit = { item ->
+        menuItemId = null
+        iconSaving = false
+        iconPickerItemId = item.id
+    }
 
     // 桌面小组件点击疑似条目 → 首次数据加载完成后再打开确认弹窗；目标已被删除/合并时也消费请求
     LaunchedEffect(openConfirmId, itemsState) {
@@ -571,6 +589,7 @@ private fun MainScreen(
                                             menuItemId = null
                                             deleting = item
                                         },
+                                        onPickIcon = { openIconPicker(item) },
                                         showActionButton = showActionButton
                                     )
                                 }
@@ -595,6 +614,7 @@ private fun MainScreen(
                                         menuItemId = null
                                         deleting = item
                                     },
+                                    onPickIcon = { openIconPicker(item) },
                                     // 疑似条目没有滑动操作，确认按钮始终显示
                                     showActionButton = true,
                                     uncertain = true,
@@ -625,6 +645,7 @@ private fun MainScreen(
                         menuItemId = null
                         deleting = item
                     },
+                    onPickIcon = openIconPicker,
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
                     onMenuDismiss = { menuItemId = null },
@@ -651,6 +672,7 @@ private fun MainScreen(
                         menuItemId = null
                         deleting = item
                     },
+                    onPickIcon = openIconPicker,
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
                     onMenuDismiss = { menuItemId = null },
@@ -730,6 +752,30 @@ private fun MainScreen(
                         context.toast("操作失败，请重试")
                     } else {
                         context.toast("已加入待取")
+                    }
+                }
+            }
+        )
+    }
+
+    iconPickerItem?.let { item ->
+        ParcelIconDialog(
+            selected = ParcelIcon.byKey(item.iconId),
+            saving = iconSaving,
+            onDismiss = { if (!iconSaving) iconPickerItemId = null },
+            onPick = { picked ->
+                if (!iconSaving) {
+                    iconSaving = true
+                    scope.launch {   // MainScreen 级 scope：不随弹窗关闭而取消
+                        val done = runCatchingCancellable {
+                            PickupRepository.setIcon(context, item.id, ParcelIcon.persistKey(picked))
+                        }
+                        iconSaving = false
+                        if (done.isFailure) {
+                            context.toast("保存失败，请重试")
+                        } else {
+                            iconPickerItemId = null   // 成功或条目已不存在：关闭弹窗
+                        }
                     }
                 }
             }
@@ -1027,6 +1073,7 @@ private fun PickupCard(
     onArchive: () -> Unit,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    onPickIcon: () -> Unit,
     showActionButton: Boolean = true,
     uncertain: Boolean = false,
     onConfirm: () -> Unit = {},
@@ -1090,6 +1137,14 @@ private fun PickupCard(
                 // 主信息区：取件码 + 已取 + 更多菜单，以及驿站行
                 Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        val parcelIcon = ParcelIcon.byKey(item.iconId)
+                        Icon(
+                            painter = painterResource(parcelIcon.iconRes),
+                            contentDescription = if (parcelIcon == ParcelIcon.DEFAULT) null else "包裹类型：${parcelIcon.label}",
+                            tint = parcelIcon.tint(),
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(Modifier.width(9.dp))
                         Text(
                             text = item.code,
                             fontSize = 26.sp,
@@ -1135,6 +1190,8 @@ private fun PickupCard(
                                 showRestore = false,
                                 showArchive = !uncertain,
                                 showIgnore = uncertain,
+                                iconMenuLabel = "更换图标",
+                                onPickIcon = onPickIcon,
                                 onRestore = {},
                                 onArchive = onArchive,
                                 onIgnore = onIgnore,
@@ -1208,6 +1265,7 @@ private fun HistoryList(
     onOp: (PickupItem, ItemOp) -> Unit,
     onEdit: (PickupItem) -> Unit,
     onDelete: (PickupItem) -> Unit,
+    onPickIcon: (PickupItem) -> Unit,
     menuItemId: Long?,
     onMenuOpen: (Long) -> Unit,
     onMenuDismiss: () -> Unit,
@@ -1261,6 +1319,14 @@ private fun HistoryList(
                                     .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
+                                    val parcelIcon = ParcelIcon.byKey(item.iconId)
+                                    Icon(
+                                        painter = painterResource(parcelIcon.iconRes),
+                                        contentDescription = if (parcelIcon == ParcelIcon.DEFAULT) null else "包裹类型：${parcelIcon.label}",
+                                        tint = parcelIcon.tint(),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(Modifier.width(7.dp))
                                     Text(
                                         item.code,
                                         fontSize = 20.sp,
@@ -1297,6 +1363,8 @@ private fun HistoryList(
                                             onDismiss = onMenuDismiss,
                                             showRestore = true,
                                             showArchive = false,
+                                            iconMenuLabel = "更换图标",
+                                            onPickIcon = { onPickIcon(item) },
                                             onRestore = { onOp(item, ItemOp.RESTORE_PENDING) },
                                             onArchive = {},
                                             onEdit = { onEdit(item) },
@@ -1358,6 +1426,8 @@ private fun ItemMenu(
     showRestore: Boolean,
     showArchive: Boolean,
     showIgnore: Boolean = false,
+    iconMenuLabel: String,
+    onPickIcon: () -> Unit,
     onRestore: () -> Unit,
     onArchive: () -> Unit,
     onIgnore: () -> Unit = {},
@@ -1422,6 +1492,19 @@ private fun ItemMenu(
                 onClick = onIgnore
             )
         }
+        MenuActionItem(
+            label = iconMenuLabel,
+            textColor = ink,
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_parcel_default),
+                    contentDescription = null,
+                    tint = brandBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = onPickIcon
+        )
         MenuActionItem(
             label = "编辑",
             textColor = ink,
