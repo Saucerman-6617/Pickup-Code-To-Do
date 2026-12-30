@@ -252,7 +252,7 @@ private fun RuleManageScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deleting = null })
-                PrimaryButton("删除", modifier = Modifier.weight(1f), onClick = {
+                DangerButton("删除", modifier = Modifier.weight(1f), onClick = {
                     deleting = null
                     scope.launch { store.save(store.current().filterNot { it.id == rule.id }) }
                 })
@@ -295,7 +295,8 @@ private fun RuleEditorDialog(
         FormField(
             "截止时间捕获组（可留空）", deadlineGroup, { onDraftChange(draft.copy(deadlineGroup = it, error = null)) },
             placeholder = "主 pattern 中的组号；或留空由上方正则单独捕获",
-            keyboardType = KeyboardType.Number
+            keyboardType = KeyboardType.Number,
+            imeAction = androidx.compose.ui.text.input.ImeAction.Done
         )
         Spacer(Modifier.height(8.dp))
         if (error != null) {

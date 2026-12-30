@@ -1,10 +1,15 @@
 package com.example.pickup.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -16,6 +21,9 @@ import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,12 +33,14 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -41,6 +51,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -82,6 +93,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
@@ -207,7 +219,7 @@ private fun PickupItem.metaLine(now: Long = System.currentTimeMillis()): String 
 private fun SectionHeader(title: String) {
     Text(
         text = title,
-        fontSize = 12.sp,
+        fontSize = 13.sp,
         fontWeight = FontWeight.Medium,
         // 与「疑似待确认」标题统一使用次级正文色，比 inkTertiary 更清晰
         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -441,6 +453,49 @@ private fun MainScreen(
         }
     }
 
+    /** 复制取件码到剪贴板，并用 Snackbar 明确反馈 */
+    fun copyCode(item: PickupItem) {
+        val clipboard = context.getSystemService(ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(ClipData.newPlainText("取件码", item.code))
+        scope.launch {
+            snackbarHostState.currentSnackbarData?.dismiss()
+            snackbarHostState.showSnackbar(
+                message = "已复制 ${item.code}",
+                duration = SnackbarDuration.Short
+            )
+        }
+    }
+
+    /** 删除条目并统一走 Snackbar 提供撤销（按删除前快照回插） */
+    fun deleteWithUndo(item: PickupItem) {
+        menuItemId = null
+        scope.launch {
+            val done = runCatchingCancellable { PickupRepository.delete(context, item.id) }
+            if (done.isFailure) {
+                snackbarHostState.currentSnackbarData?.dismiss()
+                snackbarHostState.showSnackbar(message = "删除失败，请重试", duration = SnackbarDuration.Short)
+                return@launch
+            }
+            snackbarHostState.currentSnackbarData?.dismiss()
+            val result = snackbarHostState.showSnackbar(
+                message = "已删除取件码",
+                actionLabel = "撤销",
+                duration = SnackbarDuration.Short
+            )
+            if (result == SnackbarResult.ActionPerformed) {
+                val restored = runCatchingCancellable { PickupRepository.restoreDeleted(context, item) }
+                when {
+                    restored.isFailure -> context.toast("恢复失败，请重试")
+                    restored.getOrNull() == false ->
+                        snackbarHostState.showSnackbar(
+                            message = "同取件码已重新入库，无法恢复原条目",
+                            duration = SnackbarDuration.Short
+                        )
+                }
+            }
+        }
+    }
+
     Box(Modifier.fillMaxSize()) {
     Column(
         modifier = Modifier
@@ -452,7 +507,7 @@ private fun MainScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(64.dp)
+                .heightIn(min = 64.dp)
                 .padding(start = 20.dp, end = 10.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -463,19 +518,36 @@ private fun MainScreen(
                 color = ink,
                 modifier = Modifier.weight(1f)
             )
-            Surface(
-                onClick = {
-                    context.startActivity(Intent(context, ManualAddActivity::class.java))
-                },
-                shape = CircleShape,
-                color = brandBlue,
-                modifier = Modifier.size(34.dp)
+            // 视觉仍是 36dp 圆形「+」，外层 48dp 热区满足最小触摸目标
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = ripple(color = Color.White.copy(alpha = 0.25f))
+                    ) { context.startActivity(Intent(context, ManualAddActivity::class.java)) },
+                contentAlignment = Alignment.Center
             ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Filled.Add, contentDescription = "新增取件码", tint = Color.White, modifier = Modifier.size(20.dp))
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(CircleShape)
+                        .background(brandBlue),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Filled.Add,
+                        contentDescription = "新增取件码",
+                        tint = MaterialTheme.colorScheme.onPrimary,
+                        modifier = Modifier.size(21.dp)
+                    )
                 }
             }
-            IconButton(onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) }) {
+            IconButton(
+                onClick = { context.startActivity(Intent(context, SettingsActivity::class.java)) },
+                modifier = Modifier.size(48.dp)
+            ) {
                 Icon(Icons.Filled.Settings, contentDescription = "设置", tint = ink, modifier = Modifier.size(23.dp))
             }
         }
@@ -487,7 +559,7 @@ private fun MainScreen(
         val hintText = when {
             !listenerEnabled -> "通知读取未生效，点击授予权限"
             listenerDisconnected -> "通知监听已断开，点击重新绑定"
-            !batteryUnrestricted -> "电池优化可能限制后台运行"
+            !batteryUnrestricted -> "电池优化可能限制后台运行，点击处理"
             else -> null  // 全齐 → 不显示
         }
         if (hintText != null) {
@@ -546,14 +618,48 @@ private fun MainScreen(
             when (tab) {
             0 -> {
                 if (pending.isEmpty() && uncertain.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    val emptyReason = when {
+                        !listenerEnabled -> "尚未授予通知读取权限，收到快递通知后不会自动出现在这里"
+                        listenerDisconnected -> "通知监听已断开，点击顶部提示可重新绑定"
+                        else -> "收到快递通知后会自动出现在这里"
+                    }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 32.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
                         Text(
-                            "暂无待取包裹\n收到快递通知后会自动出现在这里" +
-                                if (!showActionButton) "\n左滑卡片即可标记已取" else "",
-                            fontSize = 14.sp,
+                            "暂无待取包裹",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = ink
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            emptyReason + if (!showActionButton) "\n左滑卡片即可标记已取" else "",
+                            fontSize = 13.sp,
                             color = inkTertiary,
                             textAlign = TextAlign.Center,
-                            lineHeight = 22.sp
+                            lineHeight = 20.sp
+                        )
+                        Spacer(Modifier.height(22.dp))
+                        PrimaryButton(
+                            text = "手动新增",
+                            modifier = Modifier.width(200.dp),
+                            onClick = { context.startActivity(Intent(context, ManualAddActivity::class.java)) }
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        OutlineButton(
+                            text = "从剪贴板导入",
+                            modifier = Modifier.width(200.dp),
+                            onClick = {
+                                context.startActivity(
+                                    Intent(context, ManualAddActivity::class.java)
+                                        .putExtra(ManualAddActivity.EXTRA_IMPORT_CLIPBOARD, true)
+                                )
+                            }
                         )
                     }
                 } else {
@@ -590,6 +696,7 @@ private fun MainScreen(
                                             deleting = item
                                         },
                                         onPickIcon = { openIconPicker(item) },
+                                        onCopy = { copyCode(item) },
                                         showActionButton = showActionButton
                                     )
                                 }
@@ -615,6 +722,7 @@ private fun MainScreen(
                                         deleting = item
                                     },
                                     onPickIcon = { openIconPicker(item) },
+                                    onCopy = { copyCode(item) },
                                     // 疑似条目没有滑动操作，确认按钮始终显示
                                     showActionButton = true,
                                     uncertain = true,
@@ -646,6 +754,7 @@ private fun MainScreen(
                         deleting = item
                     },
                     onPickIcon = openIconPicker,
+                    onCopy = { copyCode(it) },
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
                     onMenuDismiss = { menuItemId = null },
@@ -673,6 +782,7 @@ private fun MainScreen(
                         deleting = item
                     },
                     onPickIcon = openIconPicker,
+                    onCopy = { copyCode(it) },
                     menuItemId = menuItemId,
                     onMenuOpen = { menuItemId = it },
                     onMenuDismiss = { menuItemId = null },
@@ -787,7 +897,7 @@ private fun MainScreen(
             Text("删除取件码", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(10.dp))
             Text(
-                "确定删除取件码「${item.code}」吗？删除后不可恢复。",
+                "确定删除取件码「${item.code}」吗？删除后可在提示条中撤销。",
                 fontSize = 14.sp,
                 color = inkTertiary,
                 lineHeight = 21.sp
@@ -795,16 +905,9 @@ private fun MainScreen(
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deleting = null })
-                PrimaryButton("删除", modifier = Modifier.weight(1f), onClick = {
+                DangerButton("删除", modifier = Modifier.weight(1f), onClick = {
                     deleting = null
-                    scope.launch {
-                        val done = runCatchingCancellable { PickupRepository.delete(context, item.id) }
-                        if (done.isFailure) {
-                            context.toast("删除失败，请重试")
-                        } else {
-                            context.toast("已删除")
-                        }
-                    }
+                    deleteWithUndo(item)
                 })
             }
         }
@@ -832,6 +935,7 @@ private fun TabBar(
             Column(
                 modifier = Modifier
                     .weight(1f)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(10.dp))
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
@@ -841,19 +945,21 @@ private fun TabBar(
                         indication = ripple(color = brandBlue.copy(alpha = 0.12f))
                     ) { onSelect(index) }
                     .padding(vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.Center
             ) {
-                // 文字 + 横线严格居中于按钮；数字圆圈脱离布局流，叠加在文字右侧
+                // 文字 + 横线严格居中于按钮；数字徽章脱离布局流，按实测文字宽度与徽章宽度动态叠加
                 var labelWidthPx by remember { mutableIntStateOf(0) }
+                var badgeWidthPx by remember { mutableIntStateOf(0) }
                 val density = LocalDensity.current
-                val circleOffsetX = with(density) {
-                    (labelWidthPx / 2 + 5.dp.roundToPx() + 9.dp.roundToPx()).toDp()
+                val badgeOffsetX = with(density) {
+                    (labelWidthPx / 2 + 5.dp.roundToPx() + badgeWidthPx / 2).toDp()
                 }
                 Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
                             text = label,
-                            // 字号与右侧 18dp 圆圈对齐，避免文字视觉上比圆圈矮
+                            // 字号与右侧徽章对齐，避免文字视觉上比徽章矮
                             fontSize = 17.sp,
                             lineHeight = 20.sp,
                             fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
@@ -870,12 +976,14 @@ private fun TabBar(
                         )
                     }
                     if (count > 0) {
-                        // 数量正圆：直径与文字同高，数字几何居中；叠在文字右侧不占布局宽度
+                        val badgeText = if (count > 99) "99+" else count.toString()
+                        // 徽章最小 18dp 正圆，超过 99 或字体放大时自动撑宽为胶囊，不裁切数字
                         Box(
                             modifier = Modifier
                                 .align(Alignment.TopCenter)
-                                .offset(x = circleOffsetX, y = 1.dp)
-                                .size(18.dp)
+                                .offset(x = badgeOffsetX, y = 1.dp)
+                                .heightIn(min = 18.dp)
+                                .widthIn(min = 18.dp)
                                 .clip(CircleShape)
                                 .background(
                                     if (isSelected) {
@@ -883,11 +991,13 @@ private fun TabBar(
                                     } else {
                                         MaterialTheme.colorScheme.surfaceContainerHighest
                                     }
-                                ),
+                                )
+                                .padding(horizontal = if (count > 99) 4.dp else 0.dp)
+                                .onSizeChanged { badgeWidthPx = it.width },
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = if (count > 99) "99+" else count.toString(),
+                                text = badgeText,
                                 fontSize = 10.sp,
                                 lineHeight = 12.sp,
                                 fontWeight = FontWeight.Medium,
@@ -1074,11 +1184,13 @@ private fun PickupCard(
     onEdit: () -> Unit,
     onDelete: () -> Unit,
     onPickIcon: () -> Unit,
+    onCopy: () -> Unit,
     showActionButton: Boolean = true,
     uncertain: Boolean = false,
     onConfirm: () -> Unit = {},
     onIgnore: () -> Unit = {}
 ) {
+    val haptics = LocalHapticFeedback.current
     val colors = pickupColors()
     val brandBlue = MaterialTheme.colorScheme.primary
     val inkTertiary = colors.inkTertiary
@@ -1128,9 +1240,14 @@ private fun PickupCard(
                 .combinedClickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                    // 整卡点击不触发任何操作（含疑似卡）；疑似卡仅通过右侧「确认」按钮打开确认弹窗
-                    onClick = {},
-                    onLongClick = onMenuOpen
+                    // 短按卡片复制取件码（不改变状态、不打开疑似确认弹窗）；长按打开更多菜单
+                    onClickLabel = "复制取件码",
+                    onLongClickLabel = "更多操作",
+                    onClick = onCopy,
+                    onLongClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onMenuOpen()
+                    }
                 )
         ) {
             Column(Modifier.fillMaxWidth()) {
@@ -1156,27 +1273,17 @@ private fun PickupCard(
                             modifier = Modifier.weight(1f)
                         )
                         Spacer(Modifier.width(6.dp))
-                        // 描边胶囊：普通卡「已取」/ 疑似卡「确认」，颜色随卡片色系；仅滑动手势模式下隐藏
+                        // 描边胶囊：普通卡「标记已取」/ 疑似卡「确认」，颜色随卡片色系；仅滑动手势模式下隐藏
                         if (showActionButton) {
-                            Surface(
-                                onClick = if (uncertain) onConfirm else onMarkTaken,
-                                shape = RoundedCornerShape(50),
-                                color = Color.Transparent,
-                                border = BorderStroke(1.5.dp, accent),
-                                modifier = Modifier.height(32.dp)
-                            ) {
-                                Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                                    Text(
-                                        if (uncertain) "确认" else "已取",
-                                        fontSize = 14.sp,
-                                        color = accent,
-                                        fontWeight = FontWeight.Medium
-                                    )
-                                }
-                            }
+                            CapsuleActionButton(
+                                text = if (uncertain) "确认" else "标记已取",
+                                textColor = accent,
+                                borderColor = accent,
+                                onClick = if (uncertain) onConfirm else onMarkTaken
+                            )
                         }
                         Box {
-                            IconButton(onClick = onMenuOpen, modifier = Modifier.size(40.dp)) {
+                            IconButton(onClick = onMenuOpen, modifier = Modifier.size(48.dp)) {
                                 Icon(
                                     Icons.Filled.MoreVert,
                                     contentDescription = "更多操作",
@@ -1196,7 +1303,8 @@ private fun PickupCard(
                                 onArchive = onArchive,
                                 onIgnore = onIgnore,
                                 onEdit = onEdit,
-                                onDelete = onDelete
+                                onDelete = onDelete,
+                                onCopy = onCopy
                             )
                         }
                     }
@@ -1224,14 +1332,14 @@ private fun PickupCard(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
-                        .padding(horizontal = 18.dp)
-                        .height(46.dp)
+                        .heightIn(min = 46.dp)
+                        .padding(horizontal = 18.dp, vertical = 6.dp)
                 ) {
                     Text(
                         text = info,
                         fontSize = 12.sp,
                         color = inkTertiary,
-                        maxLines = 1,
+                        maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
                     )
@@ -1266,12 +1374,14 @@ private fun HistoryList(
     onEdit: (PickupItem) -> Unit,
     onDelete: (PickupItem) -> Unit,
     onPickIcon: (PickupItem) -> Unit,
+    onCopy: (PickupItem) -> Unit,
     menuItemId: Long?,
     onMenuOpen: (Long) -> Unit,
     onMenuDismiss: () -> Unit,
     swipeEnabled: Boolean = true,
     showActionButton: Boolean = true
 ) {
+    val haptics = LocalHapticFeedback.current
     val inkTertiary = pickupColors().inkTertiary
     val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
     val cardBg = MaterialTheme.colorScheme.surface
@@ -1282,127 +1392,167 @@ private fun HistoryList(
         }
         return
     }
-    val sections = groupByReceivedDate(items, now)
+    // 历史列表搜索 + 时间筛选（P2-1）：按取件码/驿站关键字与本周/本月过滤
+    var query by rememberSaveable { mutableStateOf("") }
+    var timeRange by rememberSaveable { mutableIntStateOf(0) }
+    val filtered = remember(items, query, timeRange, now) {
+        val q = query.trim()
+        // 取件码搜索忽略大小写、空白与横线：输「5634320」可命中「5-6-3-4320」
+        val qNorm = normalizeSearchText(q)
+        val rangeStart = when (timeRange) {
+            1 -> startOfWeekMillis(now)
+            2 -> startOfMonthMillis(now)
+            else -> null
+        }
+        items.filter { item ->
+            (rangeStart == null || item.receivedAt >= rangeStart) &&
+                (q.isEmpty() ||
+                    (qNorm.isNotEmpty() && normalizeSearchText(item.code).contains(qNorm)) ||
+                    item.station.contains(q, ignoreCase = true) ||
+                    (!item.trackingTail.isNullOrBlank() && item.trackingTail.contains(q, ignoreCase = true)))
+        }
+    }
+    val sections = groupByReceivedDate(filtered, now)
     val showHeaders = sections.size > 1
-    LazyColumn(
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        sections.forEach { section ->
-            if (showHeaders) {
-                item(key = "history-${section.title}") { SectionHeader(section.title) }
+    Column(Modifier.fillMaxSize()) {
+        HistorySearchBar(
+            query = query,
+            onQueryChange = { query = it },
+            timeRange = timeRange,
+            onTimeRangeChange = { timeRange = it }
+        )
+        if (filtered.isEmpty()) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    if (query.isNotBlank() || timeRange != 0) "没有匹配的条目" else emptyText,
+                    fontSize = 14.sp,
+                    color = inkTertiary
+                )
             }
-            items(section.items, key = { it.id }) { item ->
-                SwipeableItemCard(
-                    startAction = startSwipe,
-                    endAction = endSwipe,
-                    onAction = { action -> action.op?.let { onOp(item, it) } },
-                    enabled = swipeEnabled
-                ) {
-                    Box {
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = cardBg,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .combinedClickable(
-                                    interactionSource = remember { MutableInteractionSource() },
-                                    indication = null,
-                                    onClick = {},
-                                    onLongClick = { onMenuOpen(item.id) }
-                                )
+        } else {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                sections.forEach { section ->
+                    if (showHeaders) {
+                        item(key = "history-${section.title}") { SectionHeader(section.title) }
+                    }
+                    items(section.items, key = { it.id }) { item ->
+                        SwipeableItemCard(
+                            startAction = startSwipe,
+                            endAction = endSwipe,
+                            onAction = { action -> action.op?.let { onOp(item, it) } },
+                            enabled = swipeEnabled
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
-                            ) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    val parcelIcon = ParcelIcon.byKey(item.iconId)
-                                    Icon(
-                                        painter = painterResource(parcelIcon.iconRes),
-                                        contentDescription = if (parcelIcon == ParcelIcon.DEFAULT) null else "包裹类型：${parcelIcon.label}",
-                                        tint = parcelIcon.tint(),
-                                        modifier = Modifier.size(18.dp)
-                                    )
-                                    Spacer(Modifier.width(7.dp))
-                                    Text(
-                                        item.code,
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = inkSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    if (primaryLabel != null && onPrimary != null && showActionButton) {
-                                        Surface(
-                                            onClick = { onPrimary(item) },
-                                            shape = RoundedCornerShape(50),
-                                            color = MaterialTheme.colorScheme.primaryContainer,
-                                            modifier = Modifier.height(32.dp)
-                                        ) {
-                                            Box(Modifier.padding(horizontal = 14.dp), contentAlignment = Alignment.Center) {
-                                                Text(primaryLabel, fontSize = 14.sp, color = brandBlue, fontWeight = FontWeight.Medium)
+                            Box {
+                                Surface(
+                                    shape = RoundedCornerShape(20.dp),
+                                    color = cardBg,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .combinedClickable(
+                                            interactionSource = remember { MutableInteractionSource() },
+                                            indication = null,
+                                            onClickLabel = "复制取件码",
+                                            onLongClickLabel = "更多操作",
+                                            onClick = { onCopy(item) },
+                                            onLongClick = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                onMenuOpen(item.id)
                                             }
-                                        }
-                                    }
-                                    Box {
-                                        IconButton(onClick = { onMenuOpen(item.id) }, modifier = Modifier.size(40.dp)) {
-                                            Icon(
-                                                Icons.Filled.MoreVert,
-                                                contentDescription = "更多操作",
-                                                tint = inkTertiary,
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        ItemMenu(
-                                            expanded = menuItemId == item.id,
-                                            onDismiss = onMenuDismiss,
-                                            showRestore = true,
-                                            showArchive = false,
-                                            iconMenuLabel = "更换图标",
-                                            onPickIcon = { onPickIcon(item) },
-                                            onRestore = { onOp(item, ItemOp.RESTORE_PENDING) },
-                                            onArchive = {},
-                                            onEdit = { onEdit(item) },
-                                            onDelete = { onDelete(item) }
                                         )
-                                    }
-                                }
-                                Spacer(Modifier.height(2.dp))
-                                val info = item.metaLine()
-                                val timeLabel = TimeText.compact(item.receivedAt, now)
-                                Column(Modifier.padding(end = 12.dp)) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Text(
-                                            item.station,
-                                            fontSize = 13.sp,
-                                            color = inkSecondary,
-                                            maxLines = 2,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (info.isBlank()) {
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
-                                        }
-                                    }
-                                    if (info.isNotBlank()) {
-                                        Spacer(Modifier.height(4.dp))
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
+                                    ) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
+                                            val parcelIcon = ParcelIcon.byKey(item.iconId)
+                                            Icon(
+                                                painter = painterResource(parcelIcon.iconRes),
+                                                contentDescription = if (parcelIcon == ParcelIcon.DEFAULT) null else "包裹类型：${parcelIcon.label}",
+                                                tint = parcelIcon.tint(),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(7.dp))
                                             Text(
-                                                text = info,
-                                                fontSize = 11.sp,
-                                                color = inkTertiary,
+                                                item.code,
+                                                fontSize = 20.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = inkSecondary,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            Spacer(Modifier.width(8.dp))
-                                            Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
+                                            Spacer(Modifier.width(6.dp))
+                                            if (primaryLabel != null && onPrimary != null && showActionButton) {
+                                                CapsuleActionButton(
+                                                    text = primaryLabel,
+                                                    textColor = brandBlue,
+                                                    containerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                    onClick = { onPrimary(item) }
+                                                )
+                                            }
+                                            Box {
+                                                IconButton(onClick = { onMenuOpen(item.id) }, modifier = Modifier.size(48.dp)) {
+                                                    Icon(
+                                                        Icons.Filled.MoreVert,
+                                                        contentDescription = "更多操作",
+                                                        tint = inkTertiary,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                ItemMenu(
+                                                    expanded = menuItemId == item.id,
+                                                    onDismiss = onMenuDismiss,
+                                                    showRestore = true,
+                                                    showArchive = false,
+                                                    iconMenuLabel = "更换图标",
+                                                    onPickIcon = { onPickIcon(item) },
+                                                    onRestore = { onOp(item, ItemOp.RESTORE_PENDING) },
+                                                    onArchive = {},
+                                                    onEdit = { onEdit(item) },
+                                                    onDelete = { onDelete(item) },
+                                                    onCopy = { onCopy(item) }
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(2.dp))
+                                        val info = item.metaLine()
+                                        val timeLabel = TimeText.compact(item.receivedAt, now)
+                                        Column(Modifier.padding(end = 12.dp)) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                Text(
+                                                    item.station,
+                                                    fontSize = 13.sp,
+                                                    color = inkSecondary,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (info.isBlank()) {
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
+                                                }
+                                            }
+                                            if (info.isNotBlank()) {
+                                                Spacer(Modifier.height(4.dp))
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    Text(
+                                                        text = info,
+                                                        fontSize = 11.sp,
+                                                        color = inkTertiary,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f)
+                                                    )
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Text(timeLabel, fontSize = 11.sp, color = inkTertiary, maxLines = 1)
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -1415,9 +1565,192 @@ private fun HistoryList(
     }
 }
 
-/** 下拉菜单固定宽度，右边缘与 40dp 的「⋯」按钮右缘对齐 */
+/** 搜索用归一化：忽略大小写、空白与各类横线（- – — － −），便于不含横杠的取件码查询 */
+private fun normalizeSearchText(text: String): String {
+    val sb = StringBuilder(text.length)
+    for (ch in text) {
+        if (ch.isWhitespace() || ch == '-' || ch == '–' || ch == '—' || ch == '－' || ch == '−') continue
+        sb.append(ch.lowercaseChar())
+    }
+    return sb.toString()
+}
+
+private fun startOfWeekMillis(now: Long): Long {
+    val zone = java.time.ZoneId.systemDefault()
+    val date = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        .with(java.time.temporal.TemporalAdjusters.previousOrSame(java.time.DayOfWeek.MONDAY))
+    return date.atStartOfDay(zone).toInstant().toEpochMilli()
+}
+
+private fun startOfMonthMillis(now: Long): Long {
+    val zone = java.time.ZoneId.systemDefault()
+    val date = java.time.Instant.ofEpochMilli(now).atZone(zone).toLocalDate().withDayOfMonth(1)
+    return date.atStartOfDay(zone).toInstant().toEpochMilli()
+}
+
+/** 已取/归档列表顶部的搜索框与时间筛选（白底描边搜索框 + 分段筛选控件） */
+@Composable
+private fun HistorySearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit,
+    timeRange: Int,
+    onTimeRangeChange: (Int) -> Unit
+) {
+    val colors = pickupColors()
+    val inkTertiary = colors.inkTertiary
+    val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
+    val brandBlue = MaterialTheme.colorScheme.primary
+    val lineColor = colors.cardBorder
+    val fieldInteraction = remember { MutableInteractionSource() }
+    val focused by fieldInteraction.collectIsFocusedAsState()
+    Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+        // 搜索框：白底 + 淡描边，聚焦时描边变为品牌蓝
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, if (focused) brandBlue.copy(alpha = 0.6f) else lineColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 50.dp)
+                    .padding(start = 14.dp, end = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Filled.Search,
+                    contentDescription = null,
+                    tint = if (focused) brandBlue else inkTertiary,
+                    modifier = Modifier.size(19.dp)
+                )
+                Spacer(Modifier.width(10.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text("搜索取件码、驿站或尾号", fontSize = 15.sp, color = inkTertiary)
+                    }
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(
+                            fontSize = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(brandBlue),
+                        interactionSource = fieldInteraction,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .clickable(
+                                interactionSource = remember { MutableInteractionSource() },
+                                indication = ripple(color = brandBlue.copy(alpha = 0.12f)),
+                                onClickLabel = "清空搜索"
+                            ) { onQueryChange("") },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainerHighest),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                Icons.Filled.Close,
+                                contentDescription = "清空搜索",
+                                tint = inkSecondary,
+                                modifier = Modifier.size(12.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(10.dp))
+        // 时间筛选：统一分段控件，外层 48dp 触摸高度，选中段浅蓝胶囊
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, lineColor),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            // 选中态使用单一滑块做平移动画，文字颜色同步渐变，避免逐段定格变色显得生硬
+            var trackWidthPx by remember { mutableIntStateOf(0) }
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp)
+                    .onSizeChanged { trackWidthPx = it.width }
+            ) {
+                val indicatorFraction by animateFloatAsState(
+                    targetValue = timeRange.toFloat(),
+                    animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                    label = "filterIndicator"
+                )
+                // 滑块宽度为轨道 1/3，位移 = 选中索引 × 单段宽度（px）
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .fillMaxWidth(1f / 3f)
+                        .heightIn(min = 40.dp)
+                        .graphicsLayer { translationX = indicatorFraction * (trackWidthPx / 3f) }
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primaryContainer)
+                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    listOf("全部", "本周", "本月").forEachIndexed { index, label ->
+                        val selected = timeRange == index
+                        val textColor by animateColorAsState(
+                            targetValue = if (selected) brandBlue else inkSecondary,
+                            animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing),
+                            label = "filterText"
+                        )
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .selectable(
+                                    selected = selected,
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = ripple(color = brandBlue.copy(alpha = 0.12f)),
+                                    role = Role.Tab,
+                                    onClick = { onTimeRangeChange(index) }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 14.sp,
+                                fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
+                                color = textColor
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** 下拉菜单固定宽度，右边缘与 48dp 的「⋯」按钮右缘对齐 */
 private val MenuWidth = 172.dp
-private val MenuAnchorWidth = 40.dp
+private val MenuAnchorWidth = 48.dp
 
 @Composable
 private fun ItemMenu(
@@ -1432,7 +1765,8 @@ private fun ItemMenu(
     onArchive: () -> Unit,
     onIgnore: () -> Unit = {},
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onCopy: () -> Unit
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
@@ -1447,6 +1781,22 @@ private fun ItemMenu(
         tonalElevation = 0.dp,
         shadowElevation = 8.dp
     ) {
+        MenuActionItem(
+            label = "复制取件码",
+            textColor = ink,
+            icon = {
+                Icon(
+                    painter = painterResource(R.drawable.ic_copy),
+                    contentDescription = null,
+                    tint = brandBlue,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = {
+                onDismiss()
+                onCopy()
+            }
+        )
         if (showRestore) {
             MenuActionItem(
                 label = "恢复待取",
@@ -1569,16 +1919,15 @@ private fun UncertainSectionHeader(count: Int) {
     ) {
         Text(
             text = "疑似待确认 · $count",
-            fontSize = 12.sp,
+            fontSize = 13.sp,
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
         Spacer(Modifier.weight(1f))
         Text(
             text = "点「确认」核对后加入待取",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            fontSize = 11.sp,
+            color = pickupColors().inkTertiary
         )
     }
 }
@@ -1640,21 +1989,7 @@ private fun UncertainDialog(
                         color = ink,
                         modifier = Modifier.weight(1f)
                     )
-                    Surface(
-                        onClick = onDismiss,
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surfaceContainerLow,
-                        modifier = Modifier.size(32.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Filled.Close,
-                                contentDescription = "关闭",
-                                tint = inkSecondary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                    }
+                    DialogCloseButton(onClick = onDismiss)
                 }
                 Spacer(Modifier.height(4.dp))
                 // 说明行：原因 + 来源（来源弱化为灰色文字，不再使用胶囊），与标题左对齐
@@ -1723,9 +2058,9 @@ private fun UncertainDialog(
                         border = BorderStroke(1.dp, colors.mutedBorder),
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .heightIn(min = 46.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
                             Text("忽略", fontSize = 15.sp, color = inkSecondary)
                         }
                     }
@@ -1736,9 +2071,9 @@ private fun UncertainDialog(
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .weight(1f)
-                            .height(46.dp)
+                            .heightIn(min = 46.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
                             Text("修改", fontSize = 15.sp, color = accent, fontWeight = FontWeight.Medium)
                         }
                     }
@@ -1751,9 +2086,9 @@ private fun UncertainDialog(
                     color = accent,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
                         Text("确认加入待取", fontSize = 16.sp, color = onAccent, fontWeight = FontWeight.Medium)
                     }
                 }
@@ -1838,9 +2173,13 @@ private fun EditItemDialog(
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         FormField("运单尾号", tail, { tail = it }, keyboardType = KeyboardType.Number)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        FormField("快递公司", courier, { courier = it })
+        FormField("快递公司", courier, { courier = it }, imeAction = androidx.compose.ui.text.input.ImeAction.Done)
         HorizontalDivider(color = MaterialTheme.colorScheme.outline)
         DeadlineField(deadline, { deadline = it })
+        if (code.isBlank()) {
+            Spacer(Modifier.height(8.dp))
+            Text("请填写取件码", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+        }
         Spacer(Modifier.height(18.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             OutlineButton("取消", modifier = Modifier.weight(1f), onClick = onDismiss)

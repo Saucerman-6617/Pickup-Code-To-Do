@@ -437,6 +437,28 @@ object PickupRepository {
         WidgetRefresher.refresh(context)
     }
 
+    /**
+     * 撤销删除：按原快照回插条目，并移除删除时写入的墓碑。
+     * 返回 false 表示原条目已存在或同去重键记录已重新入库，无法恢复。
+     */
+    suspend fun restoreDeleted(context: Context, item: PickupItem): Boolean {
+        val dao = dao(context)
+        if (dao.findById(item.id) != null) return false
+        val inserted = try {
+            dao.insertRestored(item)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            return false
+        }
+        if (inserted <= 0L) return false
+        if (item.sourcePkg != SOURCE_MANUAL) {
+            TombstoneStore.remove(context, item.rawHash, item.receivedAt)
+        }
+        runCatchingCancellable { WidgetRefresher.refresh(context) }
+        return true
+    }
+
     suspend fun clearAll(context: Context) {
         dao(context).clearAll()
         WidgetRefresher.refresh(context)

@@ -9,13 +9,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -54,21 +54,7 @@ fun ParcelIconDialog(
                 color = ink,
                 modifier = Modifier.weight(1f)
             )
-            Surface(
-                onClick = onDismiss,
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.size(32.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = Icons.Filled.Close,
-                        contentDescription = "关闭",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
-            }
+            DialogCloseButton(onClick = onDismiss)
         }
         Spacer(Modifier.height(14.dp))
         // 固定 12 项：用 Column + Row 手写 4×3，不要用 LazyVerticalGrid（外层 UiDialog 已有 verticalScroll）
@@ -108,10 +94,11 @@ private fun IconCell(
             border = if (selected) BorderStroke(1.5.dp, brandBlue) else null,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(72.dp)
+                .heightIn(min = 72.dp)
                 .semantics { this.selected = selected }
         ) {
             Column(
+                modifier = Modifier.padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
@@ -143,7 +130,7 @@ private fun IconCell(
                 Icon(
                     imageVector = Icons.Filled.Check,
                     contentDescription = "已选中",
-                    tint = Color.White,
+                    tint = MaterialTheme.colorScheme.onPrimary,
                     modifier = Modifier.size(11.dp)
                 )
             }

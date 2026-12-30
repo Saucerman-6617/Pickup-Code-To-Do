@@ -60,6 +60,10 @@ interface PickupDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun upsert(item: PickupItem): Long
 
+    /** 撤销删除：按原主键回插条目，保留原 id 与全部业务字段 */
+    @Insert(onConflict = OnConflictStrategy.ABORT)
+    suspend fun insertRestored(item: PickupItem): Long
+
     @Update
     suspend fun update(item: PickupItem)
 

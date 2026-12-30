@@ -72,6 +72,25 @@ object TombstoneStore {
         }
     }
 
+    /** 撤销删除恢复条目后移除对应墓碑，允许后续通知重新合并到该条目 */
+    fun remove(
+        context: Context,
+        rawHash: String,
+        receivedAt: Long,
+        zone: ZoneId = ZoneId.systemDefault()
+    ) {
+        if (rawHash.isBlank()) return
+        synchronized(this) {
+            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            val existing = parse(prefs.getString(KEY_ENTRIES, "").orEmpty())
+            val day = localDay(receivedAt, zone)
+            val remaining = existing.filterNot { it.rawHash == rawHash && it.day == day }
+            if (remaining.size != existing.size) {
+                prefs.edit().putString(KEY_ENTRIES, encode(remaining)).commit()
+            }
+        }
+    }
+
     fun isSuppressed(
         context: Context,
         rawHash: String,

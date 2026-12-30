@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -35,6 +36,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -77,7 +79,8 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
     val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
     val inkTertiary = pickupColors().inkTertiary
-    val readyGreen = Color(0xFF4CAF50)
+    // 白字绿底对比度达标（> 4.5:1）
+    val readyGreen = Color(0xFF2E7D32)
 
     var showPrivacy by remember { mutableStateOf(false) }
     var showStatus by remember { mutableStateOf(false) }
@@ -163,7 +166,7 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             Spacer(Modifier.height(12.dp))
             if (allGranted) {
                 // 三项权限都齐了 → 副按钮变成绿色实心「开始使用」
-                PrimaryButton("开始使用", bgColor = readyGreen, onClick = onFinish)
+                PrimaryButton("开始使用", bgColor = readyGreen, textColor = Color.White, onClick = onFinish)
             } else {
                 OutlineButton("先手动用着", onClick = onFinish)
             }
@@ -186,14 +189,16 @@ private fun GuideScreen(intro: Boolean, onFinish: () -> Unit) {
             }
         }
         Spacer(Modifier.height(10.dp))
-        Text(
-            "查看完整隐私政策",
-            fontSize = 14.sp,
-            color = brandBlue,
+        Box(
             modifier = Modifier
-                .clickable { showPrivacy = true }
-                .padding(8.dp)
-        )
+                .heightIn(min = 48.dp)
+                .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                .clickable(onClickLabel = "查看完整隐私政策") { showPrivacy = true }
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("查看完整隐私政策", fontSize = 14.sp, color = brandBlue)
+        }
         Spacer(Modifier.height(20.dp))
     }
 

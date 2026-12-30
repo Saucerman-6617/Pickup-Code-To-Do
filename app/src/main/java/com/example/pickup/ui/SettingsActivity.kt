@@ -352,7 +352,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { showClearItemsDialog = false })
-                PrimaryButton("清空记录", modifier = Modifier.weight(1f), onClick = {
+                DangerButton("清空记录", modifier = Modifier.weight(1f), onClick = {
                     showClearItemsDialog = false
                     scope.launch {
                         PickupRepository.clearAll(context)
@@ -378,7 +378,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { showClearRulesDialog = false })
-                PrimaryButton("清空规则", modifier = Modifier.weight(1f), onClick = {
+                DangerButton("清空规则", modifier = Modifier.weight(1f), onClick = {
                     showClearRulesDialog = false
                     scope.launch {
                         UserRuleStore(context).save(emptyList())

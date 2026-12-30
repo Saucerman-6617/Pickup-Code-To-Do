@@ -24,18 +24,19 @@ import androidx.compose.ui.unit.sp
 // ============================================================
 // Light 模式基准色（顶层 val 保留，供非 @Composable 场景引用）
 // ============================================================
-val BrandBlue = Color(0xFF1177F3)
+val BrandBlue = Color(0xFF0E6BD8)
 val BrandBlueDark = Color(0xFF0B5FCC)
 val BrandOrange = Color(0xFFFA7806)
 val PageBg = Color(0xFFF6F7FB)
 val CardBg = Color(0xFFFFFFFF)
 val Ink = Color(0xFF0D0D0D)
 val InkSecondary = Color(0xFF6B6F76)
-val InkTertiary = Color(0xFF9AA0A6)
+// 弱色文字提亮到 #6B6F76（白底 5.05:1），满足正文 4.5:1 对比度要求
+val InkTertiary = Color(0xFF6B6F76)
 val LineGray = Color(0xFFF0F1F4)
 val BlueSoft = Color(0xFFE8F1FE)
 val OrangeSoft = Color(0xFFFFF3E6)
-val DangerRed = Color(0xFFE5484D)
+val DangerRed = Color(0xFFC62828)
 
 // ============================================================
 // 深色模式专用颜色（私有，仅供内部 CompositionLocal 使用）
@@ -44,11 +45,14 @@ private val DarkPageBg = Color(0xFF0E1015)
 private val DarkCardBg = Color(0xFF181B22)
 private val DarkInk = Color(0xFFE6E9EF)
 private val DarkInkSecondary = Color(0xFF9BA1AB)
-private val DarkInkTertiary = Color(0xFF6B707B)
+// 深色弱色文字提亮到 #8B919C（深色卡底对比度 > 5:1）
+private val DarkInkTertiary = Color(0xFF8B919C)
 private val DarkLineGray = Color(0xFF252A33)
 private val DarkBlueSoft = Color(0xFF102A47)
 private val DarkOrangeSoft = Color(0xFF3A2510)
 private val DarkBrandBlue = Color(0xFF5AA0FF)
+// 深色模式主按钮使用深色文字，保证 #5AA0FF 上的文字对比度达标
+private val DarkOnPrimary = Color(0xFF0A2342)
 
 // ============================================================
 // Material3 ColorScheme 定义
@@ -80,7 +84,7 @@ private val PickupLightColorScheme = lightColorScheme(
 
 private val PickupDarkColorScheme = darkColorScheme(
     primary = DarkBrandBlue,
-    onPrimary = Color.White,
+    onPrimary = DarkOnPrimary,
     primaryContainer = DarkBlueSoft,
     onPrimaryContainer = DarkBrandBlue,
     secondary = BrandOrange,
@@ -160,10 +164,12 @@ private val LightExtraColors = PickupExtraColors(
     overdueBgEnd = Color(0xFFFFE3C2),
     overdueBorder = Color(0xFFF7D3A6),
     overdueInk = Color(0xFF11203F),
-    overdueAccent = Color(0xFFE8590C),
+    // 逾期强调色加深：在 #FFE3C2 卡底上对比度 > 4.5:1
+    overdueAccent = Color(0xFFA84507),
     overdueBadgeStart = Color(0xFFFFCB94),
     overdueBadgeEnd = Color(0xFFFFAE68),
-    overdueBadgeText = Color(0xFF94470A),
+    // 徽章文字加深：在 #FFAE68 徽章底上对比度 > 5:1
+    overdueBadgeText = Color(0xFF6E3608),
     uncertainBgStart = Color(0xFFFDFCFF),
     uncertainBgEnd = Color(0xFFF1EDFF),
     uncertainBorder = Color(0xFFDDD6FE),
@@ -174,7 +180,8 @@ private val LightExtraColors = PickupExtraColors(
     uncertainBadgeEnd = Color(0xFFC3B0FB),
     uncertainBadgeText = Color(0xFF3F2E8C),
     uncertainOnAccent = Color(0xFFFFFFFF),
-    unknownWarn = Color(0xFFB47100),
+    // 警示文字加深：白底对比度 > 5:1
+    unknownWarn = Color(0xFF8A5600),
     uncertainCodeBgStart = Color(0xFFF8F4FF),
     uncertainCodeBgEnd = Color(0xFFEDE6FF),
     mutedBorder = Color(0xFFC9CDD4),

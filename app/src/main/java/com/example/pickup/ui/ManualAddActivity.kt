@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
@@ -48,6 +49,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -75,13 +77,19 @@ import com.example.pickup.ui.theme.configureEdgeToEdge
 import kotlinx.coroutines.launch
 
 class ManualAddActivity : ComponentActivity() {
+    companion object {
+        /** 从首页空状态「从剪贴板导入」进入时，自动读取剪贴板并进入核对模式 */
+        const val EXTRA_IMPORT_CLIPBOARD = "extra_import_clipboard"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val settings = AppSettings.get(this)
         applyThemeMode(settings.themeMode)
         configureEdgeToEdge(window, this, settings.themeMode)
+        val autoImport = intent.getBooleanExtra(EXTRA_IMPORT_CLIPBOARD, false)
         setContent {
-            PickupTheme { ManualAddScreen(onFinish = { finish() }) }
+            PickupTheme { ManualAddScreen(onFinish = { finish() }, autoImportClipboard = autoImport) }
         }
     }
 }
@@ -160,7 +168,7 @@ class ManualAddViewModel(private val handle: SavedStateHandle) : ViewModel() {
 }
 
 @Composable
-private fun ManualAddScreen(onFinish: () -> Unit) {
+private fun ManualAddScreen(onFinish: () -> Unit, autoImportClipboard: Boolean = false) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val brandBlue = MaterialTheme.colorScheme.primary
@@ -173,6 +181,40 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
     val reviewMode = vm.reviewMode
     val rawText = vm.rawText
     val manualFields = vm.manualFields
+
+    val importFromClipboard: () -> Unit = {
+        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip
+            ?.takeIf { it.itemCount > 0 }
+            ?.getItemAt(0)
+            ?.coerceToText(context)
+            ?.toString()
+            .orEmpty()
+        if (text.isBlank()) {
+            context.toast("剪贴板为空")
+        } else {
+            scope.launch {
+                val rules = runCatching { UserRuleStore(context).current() }
+                    .getOrDefault(emptyList())
+                val results = PickupParser.parseAll(NotificationText(text, ""), rules)
+                if (results.isEmpty()) {
+                    // parseAll 为空时 parse 必然为空，直接提示手动填写
+                    context.toast("未能识别，请手动填写")
+                } else {
+                    vm.applyParsedResults(text, results)
+                }
+            }
+        }
+    }
+
+    // 从首页空状态进入时自动导入一次，配置重建不重复触发覆盖用户编辑
+    var autoImportHandled by rememberSaveable { mutableStateOf(false) }
+    androidx.compose.runtime.LaunchedEffect(autoImportHandled) {
+        if (autoImportClipboard && !autoImportHandled) {
+            autoImportHandled = true
+            importFromClipboard()
+        }
+    }
 
     val doSaveAll: suspend () -> Unit = saveAll@{
         if (parsedFields.isEmpty()) return@saveAll
@@ -252,7 +294,7 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
             Column(Modifier.fillMaxWidth().background(brandBlue).padding(horizontal = 24.dp, vertical = 2.dp)) {
                 val total = parsedFields.size
                 val hint = if (total > 1) "已识别到 $total 条取件信息，左右滑动卡片核验" else "已识别到取件信息，请核对"
-                Text(hint, fontSize = 14.sp, color = Color.White, fontWeight = FontWeight.Medium)
+                Text(hint, fontSize = 14.sp, color = MaterialTheme.colorScheme.onPrimary, fontWeight = FontWeight.Medium)
             }
         }
 
@@ -284,7 +326,14 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                         HorizontalDivider(color = lineGray)
                         FormField("柜号/货架号", manualFields.cabinet, { vm.updateManualFields(manualFields.copy(cabinet = it)) }, placeholder = "如 1区、A123号柜")
                         HorizontalDivider(color = lineGray)
-                        FormField("运单尾号", manualFields.tail, { vm.updateManualFields(manualFields.copy(tail = it)) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
+                        FormField(
+                            "运单尾号",
+                            manualFields.tail,
+                            { vm.updateManualFields(manualFields.copy(tail = it)) },
+                            keyboardType = KeyboardType.Number,
+                            placeholder = "如 0831",
+                            imeAction = androidx.compose.ui.text.input.ImeAction.Done
+                        )
                         HorizontalDivider(color = lineGray)
                         CourierField(manualFields.courier) { vm.updateManualFields(manualFields.copy(courier = it)) }
                         HorizontalDivider(color = lineGray)
@@ -305,37 +354,20 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                         color = inkTertiary
                     )
                     Spacer(Modifier.width(12.dp))
-                    Text(
-                        "从剪贴板粘贴",
-                        fontSize = 12.sp,
-                        color = brandBlue,
+                    Box(
                         modifier = Modifier
-                            .clickable {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                val text = clipboard.primaryClip
-                                    ?.takeIf { it.itemCount > 0 }
-                                    ?.getItemAt(0)
-                                    ?.coerceToText(context)
-                                    ?.toString()
-                                    .orEmpty()
-                                if (text.isBlank()) {
-                                    context.toast("剪贴板为空")
-                                } else {
-                                    scope.launch {
-                                        val rules = runCatching { UserRuleStore(context).current() }
-                                            .getOrDefault(emptyList())
-                                        val results = PickupParser.parseAll(NotificationText(text, ""), rules)
-                                        if (results.isEmpty()) {
-                                            // parseAll 为空时 parse 必然为空，直接提示手动填写（原 single 分支不可达）
-                                            context.toast("未能识别，请手动填写")
-                                        } else {
-                                            vm.applyParsedResults(text, results)
-                                        }
-                                    }
-                                }
-                            }
-                            .padding(4.dp)
-                    )
+                            .heightIn(min = 48.dp)
+                            .clip(androidx.compose.foundation.shape.RoundedCornerShape(10.dp))
+                            .clickable(onClickLabel = "从剪贴板粘贴") { importFromClipboard() }
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            "从剪贴板粘贴",
+                            fontSize = 12.sp,
+                            color = brandBlue
+                        )
+                    }
                 }
             }
             Spacer(Modifier.height(20.dp))
@@ -343,6 +375,14 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
 
         Column(Modifier.padding(horizontal = 16.dp).navigationBarsPadding().padding(bottom = 16.dp)) {
             if (reviewMode) {
+                if (parsedFields.isNotEmpty() && parsedFields.none { it.code.isNotBlank() }) {
+                    Text(
+                        "请填写取件码",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                    )
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlineButton("返回", modifier = Modifier.weight(1f), onClick = {
                         vm.updateReviewMode(false)
@@ -357,6 +397,14 @@ private fun ManualAddScreen(onFinish: () -> Unit) {
                     )
                 }
             } else {
+                if (manualFields.code.isBlank()) {
+                    Text(
+                        "请填写取件码",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.error,
+                        modifier = Modifier.padding(start = 4.dp, bottom = 8.dp)
+                    )
+                }
                 PrimaryButton(
                     "保存",
                     enabled = manualFields.code.isNotBlank(),
@@ -461,7 +509,14 @@ private fun SingleCardEditor(
             HorizontalDivider(color = lineGray)
             FormField("柜号/货架号", fields.cabinet, { onFieldsChange(fields.copy(cabinet = it)) }, placeholder = "如 1区、A123号柜")
             HorizontalDivider(color = lineGray)
-            FormField("运单尾号", fields.tail, { onFieldsChange(fields.copy(tail = it)) }, keyboardType = KeyboardType.Number, placeholder = "如 0831")
+            FormField(
+                "运单尾号",
+                fields.tail,
+                { onFieldsChange(fields.copy(tail = it)) },
+                keyboardType = KeyboardType.Number,
+                placeholder = "如 0831",
+                imeAction = androidx.compose.ui.text.input.ImeAction.Done
+            )
             HorizontalDivider(color = lineGray)
             CourierField(fields.courier) { onFieldsChange(fields.copy(courier = it)) }
             HorizontalDivider(color = lineGray)

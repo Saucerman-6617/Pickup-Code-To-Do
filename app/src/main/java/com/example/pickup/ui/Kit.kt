@@ -3,6 +3,7 @@ package com.example.pickup.ui
 import android.content.Context
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -33,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,6 +55,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
 import com.example.pickup.R
 import androidx.activity.ComponentActivity
@@ -103,7 +107,7 @@ fun PickupTopBar(
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .heightIn(min = 56.dp)
     ) {
         if (onBack != null) {
             IconButton(
@@ -142,6 +146,7 @@ fun PrimaryButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     bgColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.primary,
+    textColor: androidx.compose.ui.graphics.Color = MaterialTheme.colorScheme.onPrimary,
     onClick: () -> Unit
 ) {
     Surface(
@@ -151,9 +156,30 @@ fun PrimaryButton(
         color = if (enabled) bgColor else bgColor.copy(alpha = 0.4f),
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .heightIn(min = 50.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
+            Text(text, color = textColor, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** 破坏性操作按钮：错误色实心，与主操作（蓝）明显区分 */
+@Composable
+fun DangerButton(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(50),
+        color = MaterialTheme.colorScheme.error,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 50.dp)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
             Text(text, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         }
     }
@@ -173,10 +199,74 @@ fun OutlineButton(
         border = androidx.compose.foundation.BorderStroke(1.dp, brandBlue.copy(alpha = 0.55f)),
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .heightIn(min = 50.dp)
     ) {
-        Box(contentAlignment = Alignment.Center) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
             Text(text, color = brandBlue, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+        }
+    }
+}
+
+/** 卡片内胶囊操作按钮：视觉高度 32dp，点击热区扩到 48dp 满足触摸目标要求 */
+@Composable
+fun CapsuleActionButton(
+    text: String,
+    textColor: Color,
+    modifier: Modifier = Modifier,
+    containerColor: Color = Color.Transparent,
+    borderColor: Color? = null,
+    onClick: () -> Unit
+) {
+    val shape = RoundedCornerShape(50)
+    Box(
+        modifier = modifier
+            .heightIn(min = 48.dp)
+            .widthIn(min = 48.dp)
+            .clip(shape)
+            .clickable(onClickLabel = text, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .heightIn(min = 32.dp)
+                .clip(shape)
+                .background(containerColor)
+                .then(if (borderColor != null) Modifier.border(1.5.dp, borderColor, shape) else Modifier)
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text, fontSize = 14.sp, color = textColor, fontWeight = FontWeight.Medium, maxLines = 1)
+        }
+    }
+}
+
+/** 弹窗右上角关闭按钮：视觉 32dp 圆形，点击热区 48dp */
+@Composable
+fun DialogCloseButton(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    contentDescription: String = "关闭"
+) {
+    Box(
+        modifier = modifier
+            .size(48.dp)
+            .clip(CircleShape)
+            .clickable(onClickLabel = contentDescription, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Box(
+            modifier = Modifier
+                .size(32.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.surfaceContainerLow),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Filled.Close,
+                contentDescription = contentDescription,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -186,6 +276,7 @@ fun SectionLabel(text: String, modifier: Modifier = Modifier) {
     Text(
         text = text,
         fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
         color = pickupColors().inkTertiary,
         modifier = modifier.padding(horizontal = 4.dp, vertical = 8.dp)
     )
@@ -208,11 +299,13 @@ fun FormField(
     value: String,
     onValueChange: (String) -> Unit,
     keyboardType: KeyboardType = KeyboardType.Text,
-    placeholder: String = ""
+    placeholder: String = "",
+    imeAction: ImeAction = ImeAction.Next
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val inkTertiary = pickupColors().inkTertiary
     val brandBlue = MaterialTheme.colorScheme.primary
+    val focusManager = LocalFocusManager.current
     // 使用基于 TextFieldState 的新版输入框：其光标手柄拖拽按全文坐标计算，不会被可视区边界夹住
     val state = rememberTextFieldState(value)
     val currentOnValueChange by rememberUpdatedState(onValueChange)
@@ -242,8 +335,14 @@ fun FormField(
         cursorBrush = SolidColor(brandBlue),
         keyboardOptions = KeyboardOptions(
             keyboardType = keyboardType,
-            imeAction = ImeAction.Next
+            imeAction = imeAction
         ),
+        // 最后一个字段使用「完成」动作：接管默认行为并收起键盘
+        onKeyboardAction = if (imeAction == ImeAction.Done) {
+            androidx.compose.foundation.text.input.KeyboardActionHandler { focusManager.clearFocus() }
+        } else {
+            null
+        },
         lineLimits = TextFieldLineLimits.SingleLine,
         modifier = Modifier
             .fillMaxWidth()
@@ -315,7 +414,9 @@ fun SwitchRow(
     onCheckedChange: (Boolean) -> Unit
 ) {
     val brandBlue = MaterialTheme.colorScheme.primary
-    val uncheckedTrack = MaterialTheme.colorScheme.surfaceVariant
+    // 关闭态轨道与白卡片区分 + 可见描边，保证 3:1 边界可辨
+    val uncheckedTrack = MaterialTheme.colorScheme.surfaceContainerHighest
+    val uncheckedBorder = pickupColors().inkTertiary
     SettingRow(title = title, subtitle = subtitle, painter = painter) {
         Switch(
             checked = checked,
@@ -325,7 +426,7 @@ fun SwitchRow(
                 checkedTrackColor = brandBlue,
                 uncheckedThumbColor = Color.White,
                 uncheckedTrackColor = uncheckedTrack,
-                uncheckedBorderColor = Color.Transparent
+                uncheckedBorderColor = uncheckedBorder
             )
         )
     }
@@ -642,16 +743,21 @@ fun ChoiceDialog(
             HorizontalDivider(color = lineGray)
         }
         Spacer(Modifier.height(14.dp))
-        Text(
-            "取消",
-            fontSize = 14.sp,
-            color = inkTertiary,
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { onDismiss() }
-                .padding(vertical = 8.dp),
-            textAlign = TextAlign.Center
-        )
+                .heightIn(min = 48.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .clickable(onClickLabel = "取消", onClick = onDismiss),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                "取消",
+                fontSize = 15.sp,
+                color = inkTertiary,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -693,14 +799,16 @@ private fun StatusRow(
             modifier = Modifier.weight(1f)
         )
         if (actionLabel != null && onAction != null) {
-            Text(
-                actionLabel,
-                fontSize = 14.sp,
-                color = brandBlue,
+            Box(
                 modifier = Modifier
-                    .clickable { onAction() }
-                    .padding(vertical = 4.dp, horizontal = 4.dp)
-            )
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClickLabel = actionLabel, onClick = onAction)
+                    .padding(horizontal = 8.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(actionLabel, fontSize = 14.sp, color = brandBlue)
+            }
         }
     }
     HorizontalDivider(color = MaterialTheme.colorScheme.outline)
