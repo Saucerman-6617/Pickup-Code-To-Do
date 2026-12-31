@@ -1,0 +1,43 @@
+name: Android CI
+
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+    branches:
+      - master
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android-check:
+    name: Android 检查（单元测试 · Lint · Debug 构建）
+    runs-on: ubuntu-latest
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v7
+
+      - name: 配置 JDK 17 并缓存 Gradle
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: 赋予 gradlew 可执行权限
+        run: chmod +x gradlew
+
+      - name: 运行单元测试
+        run: ./gradlew testDebugUnitTest
+
+      - name: 运行 Lint 检查
+        run: ./gradlew lint
+
+      - name: 构建 Debug APK
+        run: ./gradlew assembleDebug
