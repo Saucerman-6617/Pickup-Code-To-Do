@@ -19,6 +19,9 @@ jobs:
   android-check:
     name: Android 检查（单元测试 · Lint · Debug 构建）
     runs-on: ubuntu-latest
+    env:
+      # 单测以 Asia/Shanghai 为基准时间构造用例，固定时区避免 UTC runner 上时间解析偏移
+      TZ: Asia/Shanghai
     steps:
       - name: 检出代码
         uses: actions/checkout@v7
