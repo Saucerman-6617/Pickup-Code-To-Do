@@ -33,21 +33,8 @@ jobs:
       - name: 赋予 gradlew 可执行权限
         run: chmod +x gradlew
 
-      - name: 诊断仓库连通性（临时）
-        run: |
-          for u in \
-            "https://maven.aliyun.com/repository/google/com/android/application/com.android.application.gradle.plugin/9.5.1/com.android.application.gradle.plugin-9.5.1.pom" \
-            "https://maven.aliyun.com/repository/central/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.3.14/com.google.devtools.ksp.gradle.plugin-2.3.14.pom" \
-            "https://dl.google.com/dl/android/maven2/com/android/application/com.android.application.gradle.plugin/9.5.1/com.android.application.gradle.plugin-9.5.1.pom" \
-            "https://repo1.maven.org/maven2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.3.14/com.google.devtools.ksp.gradle.plugin-2.3.14.pom" \
-            "https://plugins.gradle.org/m2/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.3.14/com.google.devtools.ksp.gradle.plugin-2.3.14.pom" \
-            "https://mirrors.cloud.tencent.com/nexus/repository/maven-public/com/google/devtools/ksp/com.google.devtools.ksp.gradle.plugin/2.3.14/com.google.devtools.ksp.gradle.plugin-2.3.14.pom"; do
-            printf "%s -> " "$u"
-            curl -sS -o /dev/null -w "HTTP %{http_code} in %{time_total}s\n" --max-time 15 "$u" || echo "CURL_FAILED"
-          done
-
       - name: 运行单元测试
-        run: ./gradlew testDebugUnitTest --info --stacktrace
+        run: ./gradlew testDebugUnitTest
 
       - name: 运行 Lint 检查
         run: ./gradlew lint
