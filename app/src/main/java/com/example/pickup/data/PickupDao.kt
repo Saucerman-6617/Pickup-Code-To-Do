@@ -80,54 +80,11 @@ interface PickupDao {
             update(item)
             return item.id
         }
-        val conflictHandled = conflict.status == PickupItem.STATUS_TAKEN ||
-            conflict.status == PickupItem.STATUS_ARCHIVED
-        return if (conflictHandled) {
-            val mergedTail = item.trackingTail ?: conflict.trackingTail
-            val mergedKey = PickupRepository.dedupeKey(item.code, item.station, mergedTail, conflict.receivedAt)
-            val merged = conflict.copy(
-                code = item.code,
-                codeNorm = item.codeNorm,
-                station = item.station,
-                cabinet = item.cabinet ?: conflict.cabinet,
-                trackingTail = mergedTail,
-                courier = item.courier ?: conflict.courier,
-                deadline = listOfNotNull(item.deadline, conflict.deadline).maxOrNull(),
-                pickupHint = if (item.deadline != null || conflict.deadline != null) {
-                    null
-                } else {
-                    item.pickupHint ?: conflict.pickupHint
-                },
-                note = item.note ?: conflict.note,
-                iconId = item.iconId ?: conflict.iconId,
-                confidence = maxOf(item.confidence, conflict.confidence),
-                dedupeKey = mergedKey
-            )
-            update(merged)
-            deleteById(item.id)
-            merged.id
-        } else {
-            val mergedTail = item.trackingTail ?: conflict.trackingTail
-            val mergedKey = PickupRepository.dedupeKey(item.code, item.station, mergedTail, item.receivedAt)
-            val merged = item.copy(
-                cabinet = item.cabinet ?: conflict.cabinet,
-                trackingTail = mergedTail,
-                courier = item.courier ?: conflict.courier,
-                deadline = listOfNotNull(item.deadline, conflict.deadline).maxOrNull(),
-                pickupHint = if (item.deadline != null || conflict.deadline != null) {
-                    null
-                } else {
-                    item.pickupHint ?: conflict.pickupHint
-                },
-                note = item.note ?: conflict.note,
-                iconId = item.iconId ?: conflict.iconId,
-                confidence = maxOf(item.confidence, conflict.confidence),
-                dedupeKey = mergedKey
-            )
-            update(merged)
-            deleteById(conflict.id)
-            merged.id
-        }
+        // 合并逻辑抽到 PickupMergePolicy.mergeConflict（纯函数，可单测）：保护手动编辑字段与图标
+        val (merged, absorbedId) = PickupMergePolicy.mergeConflict(item, conflict)
+        update(merged)
+        deleteById(absorbedId)
+        return merged.id
     }
 
     /**
@@ -152,9 +109,12 @@ interface PickupDao {
         reminder: Boolean = false,
         onExisting: suspend (PickupItem) -> PickupItem?
     ): UpsertResult {
+        // 同码候选还要按「驿站 + 尾号」判定是否同一包裹：不同尾号/不同具体驿站视为不同包裹（P0-1）
         var existingList = findByCodeWithin(item.codeNorm, from, to)
+            .filter { PickupMergePolicy.isSamePackageCandidate(it, item) }
         if (existingList.isEmpty() && fallbackFrom != null && fallbackFrom < from) {
             val wide = findByCodeWithin(item.codeNorm, fallbackFrom, to)
+                .filter { PickupMergePolicy.isSamePackageCandidate(it, item) }
             existingList = if (reminder) wide else wide.filter {
                 it.status == PickupItem.STATUS_PENDING || it.status == PickupItem.STATUS_UNCERTAIN
             }
@@ -211,7 +171,10 @@ interface PickupDao {
         return sorted.first() to sorted.drop(1)
     }
 
-    /** 把同码 extras 中非空的有效字段补进 base，避免清理重复行时丢信息 */
+    /**
+     * 把同码 extras 中非空的有效字段补进 base，避免清理重复行时丢信息。
+     * base 中用户手动编辑过的字段（editedMask 对应位）不再被 extras 补齐/覆盖（P1-1）。
+     */
     private fun enrichFromExtras(base: PickupItem, extras: List<PickupItem>): PickupItem {
         if (extras.isEmpty()) return base
         var courier = base.courier
@@ -222,11 +185,20 @@ interface PickupDao {
         var confidence = base.confidence
         val iconId = base.iconId ?: extras.firstNotNullOfOrNull { it.iconId }
         for (e in extras) {
-            if (courier.isNullOrBlank() && !e.courier.isNullOrBlank()) courier = e.courier
-            if (tail.isNullOrBlank() && !e.trackingTail.isNullOrBlank()) tail = e.trackingTail
-            if (cabinet.isNullOrBlank() && !e.cabinet.isNullOrBlank()) cabinet = e.cabinet
-            deadline = listOfNotNull(deadline, e.deadline).maxOrNull()
-            if (PickupMergePolicy.isGenericStation(station) &&
+            if (!base.hasEdited(PickupItem.EDIT_COURIER) && courier.isNullOrBlank() && !e.courier.isNullOrBlank()) {
+                courier = e.courier
+            }
+            if (!base.hasEdited(PickupItem.EDIT_TAIL) && tail.isNullOrBlank() && !e.trackingTail.isNullOrBlank()) {
+                tail = e.trackingTail
+            }
+            if (!base.hasEdited(PickupItem.EDIT_CABINET) && cabinet.isNullOrBlank() && !e.cabinet.isNullOrBlank()) {
+                cabinet = e.cabinet
+            }
+            if (!base.hasEdited(PickupItem.EDIT_DEADLINE)) {
+                deadline = listOfNotNull(deadline, e.deadline).maxOrNull()
+            }
+            if (!base.hasEdited(PickupItem.EDIT_STATION) &&
+                PickupMergePolicy.isGenericStation(station) &&
                 !PickupMergePolicy.isGenericStation(e.station) &&
                 e.station.length > station.length
             ) {
@@ -262,9 +234,16 @@ interface PickupDao {
         data object Skipped : UpsertResult
     }
 
-    /** 回到待取（确认疑似/回退状态）：同时清空已取/归档时间戳，避免字段语义残留 */
+    /** 回到待取（回退状态）：同时清空已取/归档时间戳，避免字段语义残留 */
     @Query("UPDATE pickup_items SET status = :status, takenAt = NULL, archivedAt = NULL WHERE id = :id")
     suspend fun setStatus(id: Long, status: Int)
+
+    /**
+     * 确认疑似条目：仅当当前状态仍为 STATUS_UNCERTAIN(3) 时才改为待取并清空时间戳（P0-2）。
+     * 返回受影响行数，0 表示条目已取/归档/删除，不做任何修改。
+     */
+    @Query("UPDATE pickup_items SET status = 0, takenAt = NULL, archivedAt = NULL WHERE id = :id AND status = 3")
+    suspend fun confirmUncertainIfUncertain(id: Long): Int
 
     /**
      * 条件撤销状态变更：仅当当前状态仍等于 [expectedStatus] 时恢复状态与两个时间戳列，
@@ -306,7 +285,7 @@ interface PickupDao {
     @Query("DELETE FROM pickup_items")
     suspend fun clearAll()
 
-    /** 全部取件记录条数（含待取、已取、已归档），用于清空前提示影响范围 */
+    /** 全部取件记录条数（含待取、疑似待确认、已取、已归档），用于清空前提示影响范围 */
     @Query("SELECT COUNT(*) FROM pickup_items")
     suspend fun countAll(): Int
 }

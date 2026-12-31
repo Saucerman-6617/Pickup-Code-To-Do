@@ -1,6 +1,8 @@
 package com.example.pickup.data
 
 import android.content.Context
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
@@ -17,6 +19,7 @@ object TombstoneStore {
 
     private const val PREFS_NAME = "pickup_tombstones"
     private const val KEY_ENTRIES = "entries"
+    private const val KEY_CLEARED_AT = "cleared_at"
     private const val SEP = "\u001F"
     private const val TTL_MS = 24L * 60 * 60 * 1000
     private const val MAX_ENTRIES = 100
@@ -55,7 +58,14 @@ object TombstoneStore {
         return entries.any { it.rawHash == rawHash && it.day == day }
     }
 
-    fun record(
+    /**
+     * 清空水位线判定：清空动作发生时已发布（receivedAt ≤ clearedAt）的通知视为已被清空，
+     * 不得经通知栏补偿 / 重放重新入库；清空之后新到的通知不受影响。
+     */
+    internal fun isClearedByWatermark(receivedAt: Long, clearedAt: Long): Boolean =
+        clearedAt > 0L && receivedAt <= clearedAt
+
+    suspend fun record(
         context: Context,
         rawHash: String,
         receivedAt: Long,
@@ -63,35 +73,50 @@ object TombstoneStore {
         zone: ZoneId = ZoneId.systemDefault()
     ) {
         if (rawHash.isBlank()) return
-        synchronized(this) {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val existing = parse(prefs.getString(KEY_ENTRIES, "").orEmpty())
-            val entry = Entry(now, localDay(receivedAt, zone), rawHash)
-            val pruned = prune(existing + entry, now)
-            prefs.edit().putString(KEY_ENTRIES, encode(pruned)).commit()
+        withContext(Dispatchers.IO) {
+            synchronized(this@TombstoneStore) {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val existing = parse(prefs.getString(KEY_ENTRIES, "").orEmpty())
+                val entry = Entry(now, localDay(receivedAt, zone), rawHash)
+                val pruned = prune(existing + entry, now)
+                // 已在 IO 线程，用 apply 异步落盘，避免同步 commit 阻塞主线程（P2-6）
+                prefs.edit().putString(KEY_ENTRIES, encode(pruned)).apply()
+            }
         }
     }
 
     /** 撤销删除恢复条目后移除对应墓碑，允许后续通知重新合并到该条目 */
-    fun remove(
+    suspend fun remove(
         context: Context,
         rawHash: String,
         receivedAt: Long,
         zone: ZoneId = ZoneId.systemDefault()
     ) {
         if (rawHash.isBlank()) return
-        synchronized(this) {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val existing = parse(prefs.getString(KEY_ENTRIES, "").orEmpty())
-            val day = localDay(receivedAt, zone)
-            val remaining = existing.filterNot { it.rawHash == rawHash && it.day == day }
-            if (remaining.size != existing.size) {
-                prefs.edit().putString(KEY_ENTRIES, encode(remaining)).commit()
+        withContext(Dispatchers.IO) {
+            synchronized(this@TombstoneStore) {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                val existing = parse(prefs.getString(KEY_ENTRIES, "").orEmpty())
+                val day = localDay(receivedAt, zone)
+                val remaining = existing.filterNot { it.rawHash == rawHash && it.day == day }
+                if (remaining.size != existing.size) {
+                    prefs.edit().putString(KEY_ENTRIES, encode(remaining)).apply()
+                }
             }
         }
     }
 
-    fun isSuppressed(
+    /** 记录「清空全部记录」时间水位线：用于拦截清空前活跃通知在补偿/重放时复活条目 */
+    suspend fun markClearedAll(context: Context, now: Long = System.currentTimeMillis()) {
+        withContext(Dispatchers.IO) {
+            synchronized(this@TombstoneStore) {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                prefs.edit().putLong(KEY_CLEARED_AT, now).apply()
+            }
+        }
+    }
+
+    suspend fun isSuppressed(
         context: Context,
         rawHash: String,
         receivedAt: Long,
@@ -99,15 +124,18 @@ object TombstoneStore {
         zone: ZoneId = ZoneId.systemDefault()
     ): Boolean {
         if (rawHash.isBlank()) return false
-        synchronized(this) {
-            val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            val raw = prefs.getString(KEY_ENTRIES, "").orEmpty()
-            val existing = parse(raw)
-            val pruned = prune(existing, now)
-            if (pruned.size != existing.size) {
-                prefs.edit().putString(KEY_ENTRIES, encode(pruned)).commit()
+        return withContext(Dispatchers.IO) {
+            synchronized(this@TombstoneStore) {
+                val prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                if (isClearedByWatermark(receivedAt, prefs.getLong(KEY_CLEARED_AT, 0L))) return@withContext true
+                val raw = prefs.getString(KEY_ENTRIES, "").orEmpty()
+                val existing = parse(raw)
+                val pruned = prune(existing, now)
+                if (pruned.size != existing.size) {
+                    prefs.edit().putString(KEY_ENTRIES, encode(pruned)).apply()
+                }
+                contains(pruned, rawHash, receivedAt, zone)
             }
-            return contains(pruned, rawHash, receivedAt, zone)
         }
     }
 }

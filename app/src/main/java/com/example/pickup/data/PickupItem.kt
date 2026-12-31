@@ -1,5 +1,6 @@
 package com.example.pickup.data
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -51,12 +52,27 @@ data class PickupItem(
      * 包裹类型图标 key（ParcelIcon.key）；null 表示未选择，展示默认快递图标。
      * 仅用于展示，不参与 dedupeKey / rawHash / 合并判定。
      */
-    val iconId: String? = null
+    val iconId: String? = null,
+    /**
+     * 用户手动编辑过的字段位掩码（EDIT_* 常量），用于合并时保护手工值（含显式清空为 null）。
+     * 0 表示从未手动编辑。
+     */
+    @ColumnInfo(defaultValue = "0")
+    val editedMask: Int = 0
 ) {
+    fun hasEdited(bit: Int): Boolean = editedMask and bit != 0
+
     companion object {
         const val STATUS_PENDING = 0
         const val STATUS_TAKEN = 1
         const val STATUS_ARCHIVED = 2
         const val STATUS_UNCERTAIN = 3
+
+        const val EDIT_CODE = 1 shl 0
+        const val EDIT_STATION = 1 shl 1
+        const val EDIT_CABINET = 1 shl 2
+        const val EDIT_TAIL = 1 shl 3
+        const val EDIT_COURIER = 1 shl 4
+        const val EDIT_DEADLINE = 1 shl 5
     }
 }

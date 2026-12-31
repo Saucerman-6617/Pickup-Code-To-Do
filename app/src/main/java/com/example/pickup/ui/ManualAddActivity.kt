@@ -22,6 +22,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
@@ -74,7 +75,9 @@ import com.example.pickup.ui.theme.pickupColors
 import com.example.pickup.ui.theme.PickupTheme
 import com.example.pickup.ui.theme.applyThemeMode
 import com.example.pickup.ui.theme.configureEdgeToEdge
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ManualAddActivity : ComponentActivity() {
     companion object {
@@ -167,6 +170,9 @@ class ManualAddViewModel(private val handle: SavedStateHandle) : ViewModel() {
     }
 }
 
+/** 剪贴板导入最大处理长度：超过部分直接截断，防止超长文本拖慢解析（P1-2） */
+private const val MAX_CLIPBOARD_LENGTH = 2000
+
 @Composable
 private fun ManualAddScreen(onFinish: () -> Unit, autoImportClipboard: Boolean = false) {
     val context = LocalContext.current
@@ -184,19 +190,24 @@ private fun ManualAddScreen(onFinish: () -> Unit, autoImportClipboard: Boolean =
 
     val importFromClipboard: () -> Unit = {
         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val text = clipboard.primaryClip
+        val rawClipboard = clipboard.primaryClip
             ?.takeIf { it.itemCount > 0 }
             ?.getItemAt(0)
             ?.coerceToText(context)
             ?.toString()
             .orEmpty()
+        // 限制输入长度：任意长度剪贴板文本可能放大正则回溯开销（P1-2）
+        val text = rawClipboard.take(MAX_CLIPBOARD_LENGTH)
         if (text.isBlank()) {
             context.toast("剪贴板为空")
         } else {
             scope.launch {
-                val rules = runCatching { UserRuleStore(context).current() }
-                    .getOrDefault(emptyList())
-                val results = PickupParser.parseAll(NotificationText(text, ""), rules)
+                // 解析放到后台线程，避免长文本/复杂规则卡死主线程（P1-2）
+                val results = withContext(Dispatchers.Default) {
+                    val rules = runCatching { UserRuleStore(context).current() }
+                        .getOrDefault(emptyList())
+                    PickupParser.parseAll(NotificationText(text, ""), rules)
+                }
                 if (results.isEmpty()) {
                     // parseAll 为空时 parse 必然为空，直接提示手动填写
                     context.toast("未能识别，请手动填写")
@@ -620,15 +631,21 @@ internal fun DeadlineField(value: Long?, onValueChange: (Long?) -> Unit) {
             )
         }
         if (value != null) {
-            Text(
-                "清除",
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.error,
+            // 触摸目标 ≥ 48dp（P1-7）
+            Box(
                 modifier = Modifier
-                    .clickable { onValueChange(null) }
-                    .padding(horizontal = 8.dp, vertical = 6.dp)
-            )
-            Spacer(Modifier.width(8.dp))
+                    .heightIn(min = 48.dp)
+                    .widthIn(min = 48.dp)
+                    .clickable { onValueChange(null) },
+                contentAlignment = Alignment.Center
+            ) {
+                Text(
+                    "清除",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.error
+                )
+            }
+            Spacer(Modifier.width(4.dp))
         }
         Icon(
             Icons.Filled.KeyboardArrowDown,

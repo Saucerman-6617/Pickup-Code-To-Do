@@ -43,8 +43,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Close
@@ -53,6 +55,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -82,6 +85,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -106,6 +110,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import com.example.pickup.R
 import com.example.pickup.capture.ListenerHealth
 import com.example.pickup.data.AppSettings
@@ -128,6 +133,7 @@ import com.example.pickup.widget.WidgetRefresher
 import kotlin.math.abs
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -286,10 +292,45 @@ private fun DeadlineBadge(
             text = deadlineBadgeText(deadline, now),
             fontSize = 11.sp,
             fontWeight = FontWeight.Medium,
-            color = colors.brandOrange,
+            // 橙色文字专用色：浅色橙底 5.46:1、深色橙底 6.91:1（P1-6）
+            color = colors.orangeText,
             maxLines = 1,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
+    }
+}
+
+/** 列表数据三态：加载中不渲染空态，异常提供重试入口（P2-7） */
+private sealed interface ItemsUiState {
+    data object Loading : ItemsUiState
+    data class Success(val items: List<PickupItem>) : ItemsUiState
+    data object Error : ItemsUiState
+}
+
+@Composable
+private fun ItemsLoadingState() {
+    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+    }
+}
+
+@Composable
+private fun ItemsErrorState(onRetry: () -> Unit) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Text(
+            "加载失败，请重试",
+            fontSize = 15.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurface
+        )
+        Spacer(Modifier.height(14.dp))
+        PrimaryButton(text = "重试", modifier = Modifier.width(160.dp), onClick = onRetry)
     }
 }
 
@@ -301,40 +342,68 @@ private fun MainScreen(
 ) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val dao = remember { PickupDatabase.get(context).pickupDao() }
-    // 必须 remember Flow 实例：否则每次重组都会重新创建 Flow，导致 collectAsStateWithLifecycle 反复取消/重订阅并重查全表
-    val itemsFlow = remember(dao) { dao.observeAll() }
-    // null 表示首次加载尚未完成（空表也会发出空列表，用于区分「还没查到」与「确实不存在」）
-    val itemsState by itemsFlow.collectAsStateWithLifecycle<List<PickupItem>?>(initialValue = null)
-    val items = itemsState.orEmpty()
     val scope = rememberCoroutineScope()
-    // 时间流：每 30 秒推进一次，驱动逾期状态、截止徽章、相对时间与跨午夜分组自动刷新
-    val now by produceState(initialValue = System.currentTimeMillis()) {
-        while (true) {
-            delay(30_000)
-            value = System.currentTimeMillis()
+    val lifecycleOwner = LocalLifecycleOwner.current
+    // 显式三态：Loading 不渲染空态，Error 提供重试入口（P2-7）
+    var retryTick by remember { mutableIntStateOf(0) }
+    val itemsState by produceState<ItemsUiState>(ItemsUiState.Loading, dao, retryTick) {
+        value = ItemsUiState.Loading
+        dao.observeAll()
+            .catch { value = ItemsUiState.Error }
+            .collect { value = ItemsUiState.Success(it) }
+    }
+    val items = (itemsState as? ItemsUiState.Success)?.items.orEmpty()
+    // 时间流：每 30 秒推进一次，仅在生命周期 STARTED 期间运行，避免后台空转（P2-8）
+    val now by produceState(initialValue = System.currentTimeMillis(), lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                delay(30_000)
+                value = System.currentTimeMillis()
+            }
         }
     }
 
     var tab by rememberSaveable { mutableIntStateOf(0) }
-    var menuItemId by remember { mutableStateOf<Long?>(null) }
-    var editing by remember { mutableStateOf<PickupItem?>(null) }
+    // 弹窗状态用 id 持久化（P2-8）：旋转/字体缩放/进程重建后重新从数据中解析条目，弹窗不丢失
+    var menuItemId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var editingId by rememberSaveable { mutableStateOf<Long?>(null) }
     // 标记本次编辑来自「待确认包裹」弹窗：保存后回到确认弹窗继续核对，而不是直接回主界面
-    var editFromConfirm by remember { mutableStateOf(false) }
-    var confirming by remember { mutableStateOf<PickupItem?>(null) }
-    var deleting by remember { mutableStateOf<PickupItem?>(null) }
+    var editFromConfirm by rememberSaveable { mutableStateOf(false) }
+    var confirmingId by rememberSaveable { mutableStateOf<Long?>(null) }
+    var deletingId by rememberSaveable { mutableStateOf<Long?>(null) }
     var iconPickerItemId by rememberSaveable { mutableStateOf<Long?>(null) }
     var iconSaving by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val snackbarHostState = remember { SnackbarHostState() }
+    // 按 Tab 保存各自分支的可保存状态（搜索词、时间筛选、LazyColumn 滚动位置），切换 Tab 不丢失（P1-5）
+    val tabStateHolder = rememberSaveableStateHolder()
+
+    val editing = editingId?.let { id -> items.firstOrNull { it.id == id } }
+    val confirming = confirmingId?.let { id ->
+        items.firstOrNull { it.id == id && it.status == PickupItem.STATUS_UNCERTAIN }
+    }
+    val deleting = deletingId?.let { id -> items.firstOrNull { it.id == id } }
 
     // 条目随 Room Flow 实时解析，保证高亮与最新落库值一致
     val iconPickerItem = iconPickerItemId?.let { id -> items.firstOrNull { it.id == id } }
     LaunchedEffect(iconPickerItemId, itemsState) {
         val id = iconPickerItemId
-        if (id != null && itemsState != null && items.none { it.id == id }) {
+        if (id != null && itemsState is ItemsUiState.Success && items.none { it.id == id }) {
             iconPickerItemId = null
             iconSaving = false
         }
+    }
+    // 目标条目被删除或状态变化后自动关闭陈旧弹窗（P0-2 / P2-8）
+    LaunchedEffect(itemsState, confirmingId) {
+        val id = confirmingId ?: return@LaunchedEffect
+        if (itemsState !is ItemsUiState.Success) return@LaunchedEffect
+        val target = items.firstOrNull { it.id == id }
+        if (target == null || target.status != PickupItem.STATUS_UNCERTAIN) confirmingId = null
+    }
+    LaunchedEffect(itemsState, deletingId) {
+        val id = deletingId ?: return@LaunchedEffect
+        if (itemsState !is ItemsUiState.Success) return@LaunchedEffect
+        if (items.none { it.id == id }) deletingId = null
     }
     val openIconPicker: (PickupItem) -> Unit = { item ->
         menuItemId = null
@@ -342,21 +411,25 @@ private fun MainScreen(
         iconPickerItemId = item.id
     }
 
-    // 桌面小组件点击疑似条目 → 首次数据加载完成后再打开确认弹窗；目标已被删除/合并时也消费请求
+    // 桌面小组件点击疑似条目 → 首次数据加载完成后再打开确认弹窗；
+    // 仅当条目仍处于「疑似待确认」才弹出，已取/归档/已删除条目不弹窗、不修改状态（P0-2）
     LaunchedEffect(openConfirmId, itemsState) {
         val id = openConfirmId ?: return@LaunchedEffect
-        val loaded = itemsState ?: return@LaunchedEffect
-        val target = loaded.firstOrNull { it.id == id }
-        if (target != null) {
-            tab = 0
-            confirming = target
+        if (itemsState !is ItemsUiState.Success) return@LaunchedEffect
+        val target = items.firstOrNull { it.id == id }
+        when {
+            target == null -> Unit
+            target.status == PickupItem.STATUS_UNCERTAIN -> {
+                tab = 0
+                confirmingId = target.id
+            }
+            else -> context.toast("该包裹已处理，无需确认")
         }
         onOpenConfirmConsumed()
     }
 
     // 三项权限联合跟踪，每次 ON_RESUME 重新检测
     var refreshTick by remember { mutableLongStateOf(0L) }
-    val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
@@ -432,7 +505,7 @@ private fun MainScreen(
         }
     }
 
-    /** 忽略疑似条目：卡片菜单与确认弹窗共用同一套「5 秒内可撤销」行为 */
+    /** 忽略疑似条目：卡片菜单与确认弹窗共用同一套「可在提示条中撤销」行为 */
     fun ignoreWithUndo(item: PickupItem) {
         menuItemId = null
         scope.launch {
@@ -566,6 +639,7 @@ private fun MainScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .heightIn(min = 48.dp)  // 触摸目标 ≥ 48dp（P1-7）
                     .clickable {
                         when {
                             !listenerEnabled ->
@@ -588,9 +662,10 @@ private fun MainScreen(
                         .background(brandOrange)
                 )
                 Spacer(Modifier.width(8.dp))
-                Text(hintText, fontSize = 14.sp, color = brandOrange, fontWeight = FontWeight.Medium)
+                // 橙色文字专用色：浅色页底 5.57:1、深色页底 9.09:1（P1-6）
+                Text(hintText, fontSize = 14.sp, color = colors.orangeText, fontWeight = FontWeight.Medium)
                 Spacer(Modifier.width(4.dp))
-                Text("›", fontSize = 15.sp, color = brandOrange)
+                Text("›", fontSize = 15.sp, color = colors.orangeText)
             }
         }
 
@@ -615,7 +690,12 @@ private fun MainScreen(
             },
             modifier = Modifier.weight(1f)
         ) {
-            when (tab) {
+            // 按 Tab 保存各自分支的可保存状态（搜索词、时间筛选、滚动位置），切换 Tab 不丢失（P1-5）
+            tabStateHolder.SaveableStateProvider(tab) {
+            when (itemsState) {
+            ItemsUiState.Loading -> ItemsLoadingState()
+            ItemsUiState.Error -> ItemsErrorState(onRetry = { retryTick++ })
+            is ItemsUiState.Success -> when (tab) {
             0 -> {
                 if (pending.isEmpty() && uncertain.isEmpty()) {
                     val emptyReason = when {
@@ -689,11 +769,11 @@ private fun MainScreen(
                                         onArchive = { performOp(item, ItemOp.ARCHIVE) },
                                         onEdit = {
                                             menuItemId = null
-                                            editing = item
+                                            editingId = item.id
                                         },
                                         onDelete = {
                                             menuItemId = null
-                                            deleting = item
+                                            deletingId = item.id
                                         },
                                         onPickIcon = { openIconPicker(item) },
                                         onCopy = { copyCode(item) },
@@ -715,18 +795,18 @@ private fun MainScreen(
                                     onArchive = {},
                                     onEdit = {
                                         menuItemId = null
-                                        editing = item
+                                        editingId = item.id
                                     },
                                     onDelete = {
                                         menuItemId = null
-                                        deleting = item
+                                        deletingId = item.id
                                     },
                                     onPickIcon = { openIconPicker(item) },
                                     onCopy = { copyCode(item) },
                                     // 疑似条目没有滑动操作，确认按钮始终显示
                                     showActionButton = true,
                                     uncertain = true,
-                                    onConfirm = { confirming = item },
+                                    onConfirm = { confirmingId = item.id },
                                     onIgnore = { ignoreWithUndo(item) }
                                 )
                             }
@@ -747,11 +827,11 @@ private fun MainScreen(
                     onOp = { item, op -> performOp(item, op) },
                     onEdit = { item ->
                         menuItemId = null
-                        editing = item
+                        editingId = item.id
                     },
                     onDelete = { item ->
                         menuItemId = null
-                        deleting = item
+                        deletingId = item.id
                     },
                     onPickIcon = openIconPicker,
                     onCopy = { copyCode(it) },
@@ -775,11 +855,11 @@ private fun MainScreen(
                     onOp = { item, op -> performOp(item, op) },
                     onEdit = { item ->
                         menuItemId = null
-                        editing = item
+                        editingId = item.id
                     },
                     onDelete = { item ->
                         menuItemId = null
-                        deleting = item
+                        deletingId = item.id
                     },
                     onPickIcon = openIconPicker,
                     onCopy = { copyCode(it) },
@@ -789,6 +869,8 @@ private fun MainScreen(
                     swipeEnabled = swipeEnabled,
                     showActionButton = showActionButton
                 )
+            }
+            }
             }
             }
         }
@@ -815,7 +897,7 @@ private fun MainScreen(
         EditItemDialog(
             item = item,
             onDismiss = {
-                editing = null
+                editingId = null
                 editFromConfirm = false
             },
             onSave = { updated ->
@@ -828,12 +910,12 @@ private fun MainScreen(
                     }
                     editFromConfirm = false
                     // 先写入再关闭编辑框，避免中间闪回主列表
-                    editing = null
+                    editingId = null
                     context.toast("已保存")
                     // 从确认弹窗进来编辑：保存成功后回到确认弹窗，展示最新字段继续核对
                     val saved = result.getOrNull()
                     if (backToConfirm && saved != null && saved.status == PickupItem.STATUS_UNCERTAIN) {
-                        confirming = saved
+                        confirmingId = saved.id
                     }
                 }
             }
@@ -844,24 +926,25 @@ private fun MainScreen(
         UncertainDialog(
             item = item,
             now = now,
-            onDismiss = { confirming = null },
+            onDismiss = { confirmingId = null },
             onIgnore = {
-                confirming = null
+                confirmingId = null
                 ignoreWithUndo(item)
             },
             onEdit = {
-                confirming = null
+                confirmingId = null
                 editFromConfirm = true
-                editing = item
+                editingId = item.id
             },
             onConfirm = {
-                confirming = null
+                confirmingId = null
                 scope.launch {
+                    // 条件更新：仅 STATUS_UNCERTAIN 才可加入待取，防止已取/归档条目被复活（P0-2）
                     val done = runCatchingCancellable { PickupRepository.confirmUncertain(context, item.id) }
-                    if (done.isFailure) {
-                        context.toast("操作失败，请重试")
-                    } else {
-                        context.toast("已加入待取")
+                    when {
+                        done.isFailure -> context.toast("操作失败，请重试")
+                        done.getOrNull() == true -> context.toast("已加入待取")
+                        else -> context.toast("条目状态已变化，未修改")
                     }
                 }
             }
@@ -893,7 +976,7 @@ private fun MainScreen(
     }
 
     deleting?.let { item ->
-        UiDialog(onDismiss = { deleting = null }) {
+        UiDialog(onDismiss = { deletingId = null }) {
             Text("删除取件码", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(10.dp))
             Text(
@@ -904,9 +987,9 @@ private fun MainScreen(
             )
             Spacer(Modifier.height(18.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deleting = null })
+                OutlineButton("取消", modifier = Modifier.weight(1f), onClick = { deletingId = null })
                 DangerButton("删除", modifier = Modifier.weight(1f), onClick = {
-                    deleting = null
+                    deletingId = null
                     deleteWithUndo(item)
                 })
             }
@@ -924,7 +1007,12 @@ private fun TabBar(
 ) {
     val ink = MaterialTheme.colorScheme.onSurface
     val brandBlue = MaterialTheme.colorScheme.primary
-    Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .selectableGroup()
+            .padding(horizontal = 12.dp, vertical = 6.dp)
+    ) {
         val tabs = listOf(
             "待取" to pendingCount,
             "已取" to takenCount,
@@ -940,10 +1028,13 @@ private fun TabBar(
                     .background(
                         if (isSelected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
                     )
-                    .clickable(
+                    .selectable(
+                        selected = isSelected,
                         interactionSource = remember { MutableInteractionSource() },
-                        indication = ripple(color = brandBlue.copy(alpha = 0.12f))
-                    ) { onSelect(index) }
+                        indication = ripple(color = brandBlue.copy(alpha = 0.12f)),
+                        role = Role.Tab,
+                        onClick = { onSelect(index) }
+                    )
                     .padding(vertical = 8.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
@@ -1020,7 +1111,7 @@ private enum class ItemOp(val message: String) {
 
 private enum class SwipeAction(val label: String, val iconRes: Int, val op: ItemOp?) {
     NONE("", 0, null),
-    MARK_TAKEN("已取", R.drawable.ic_check, ItemOp.MARK_TAKEN),
+    MARK_TAKEN("标记已取", R.drawable.ic_check, ItemOp.MARK_TAKEN),
     ARCHIVE("归档", R.drawable.ic_archive, ItemOp.ARCHIVE),
     RESTORE_PENDING("恢复待取", R.drawable.ic_refresh, ItemOp.RESTORE_PENDING)
 }
@@ -1253,27 +1344,32 @@ private fun PickupCard(
             Column(Modifier.fillMaxWidth()) {
                 // 主信息区：取件码 + 已取 + 更多菜单，以及驿站行
                 Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        val parcelIcon = ParcelIcon.byKey(item.iconId)
+                    // 大字体（≥1.15×）时操作按钮换到下一行，取件码独占整行并可换行，避免被省略号截断（P1-3）
+                    val largeFont = LocalDensity.current.fontScale > 1.15f
+                    val parcelIcon = ParcelIcon.byKey(item.iconId)
+                    val parcelIconSlot: @Composable () -> Unit = {
                         Icon(
                             painter = painterResource(parcelIcon.iconRes),
                             contentDescription = if (parcelIcon == ParcelIcon.DEFAULT) null else "包裹类型：${parcelIcon.label}",
                             tint = parcelIcon.tint(),
                             modifier = Modifier.size(20.dp)
                         )
-                        Spacer(Modifier.width(9.dp))
+                    }
+                    val codeSlot: @Composable (Modifier) -> Unit = { modifier ->
                         Text(
                             text = item.code,
                             fontSize = 26.sp,
                             fontWeight = FontWeight.Bold,
                             color = codeColor,
                             letterSpacing = 0.3.sp,
-                            maxLines = 1,
+                            maxLines = if (largeFont) 2 else 1,
+                            softWrap = largeFont,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
+                            modifier = modifier
                         )
-                        Spacer(Modifier.width(6.dp))
-                        // 描边胶囊：普通卡「标记已取」/ 疑似卡「确认」，颜色随卡片色系；仅滑动手势模式下隐藏
+                    }
+                    // 描边胶囊：普通卡「标记已取」/ 疑似卡「确认」，颜色随卡片色系；仅滑动手势模式下隐藏
+                    val actionButtonSlot: @Composable () -> Unit = {
                         if (showActionButton) {
                             CapsuleActionButton(
                                 text = if (uncertain) "确认" else "标记已取",
@@ -1282,6 +1378,8 @@ private fun PickupCard(
                                 onClick = if (uncertain) onConfirm else onMarkTaken
                             )
                         }
+                    }
+                    val menuSlot: @Composable () -> Unit = {
                         Box {
                             IconButton(onClick = onMenuOpen, modifier = Modifier.size(48.dp)) {
                                 Icon(
@@ -1306,6 +1404,32 @@ private fun PickupCard(
                                 onDelete = onDelete,
                                 onCopy = onCopy
                             )
+                        }
+                    }
+                    if (largeFont) {
+                        Column(Modifier.fillMaxWidth()) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                parcelIconSlot()
+                                Spacer(Modifier.width(9.dp))
+                                codeSlot(Modifier.weight(1f))
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                actionButtonSlot()
+                                menuSlot()
+                            }
+                        }
+                    } else {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            parcelIconSlot()
+                            Spacer(Modifier.width(9.dp))
+                            codeSlot(Modifier.weight(1f))
+                            Spacer(Modifier.width(6.dp))
+                            actionButtonSlot()
+                            menuSlot()
                         }
                     }
                     Spacer(Modifier.height(3.dp))
@@ -1469,25 +1593,30 @@ private fun HistoryList(
                                             .fillMaxWidth()
                                             .padding(start = 18.dp, end = 6.dp, top = 10.dp, bottom = 12.dp)
                                     ) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            val parcelIcon = ParcelIcon.byKey(item.iconId)
+                                        // 大字体时操作按钮换到下一行，取件码可换行，避免被省略号截断（P1-3）
+                                        val largeFont = LocalDensity.current.fontScale > 1.15f
+                                        val parcelIcon = ParcelIcon.byKey(item.iconId)
+                                        val iconSlot: @Composable () -> Unit = {
                                             Icon(
                                                 painter = painterResource(parcelIcon.iconRes),
                                                 contentDescription = if (parcelIcon == ParcelIcon.DEFAULT) null else "包裹类型：${parcelIcon.label}",
                                                 tint = parcelIcon.tint(),
                                                 modifier = Modifier.size(18.dp)
                                             )
-                                            Spacer(Modifier.width(7.dp))
+                                        }
+                                        val codeSlot: @Composable (Modifier) -> Unit = { modifier ->
                                             Text(
                                                 item.code,
                                                 fontSize = 20.sp,
                                                 fontWeight = FontWeight.SemiBold,
                                                 color = inkSecondary,
-                                                maxLines = 1,
+                                                maxLines = if (largeFont) 2 else 1,
+                                                softWrap = largeFont,
                                                 overflow = TextOverflow.Ellipsis,
-                                                modifier = Modifier.weight(1f)
+                                                modifier = modifier
                                             )
-                                            Spacer(Modifier.width(6.dp))
+                                        }
+                                        val primarySlot: @Composable () -> Unit = {
                                             if (primaryLabel != null && onPrimary != null && showActionButton) {
                                                 CapsuleActionButton(
                                                     text = primaryLabel,
@@ -1496,6 +1625,8 @@ private fun HistoryList(
                                                     onClick = { onPrimary(item) }
                                                 )
                                             }
+                                        }
+                                        val menuSlot: @Composable () -> Unit = {
                                             Box {
                                                 IconButton(onClick = { onMenuOpen(item.id) }, modifier = Modifier.size(48.dp)) {
                                                     Icon(
@@ -1518,6 +1649,32 @@ private fun HistoryList(
                                                     onDelete = { onDelete(item) },
                                                     onCopy = { onCopy(item) }
                                                 )
+                                            }
+                                        }
+                                        if (largeFont) {
+                                            Column(Modifier.fillMaxWidth()) {
+                                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    iconSlot()
+                                                    Spacer(Modifier.width(7.dp))
+                                                    codeSlot(Modifier.weight(1f))
+                                                }
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.End,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    primarySlot()
+                                                    menuSlot()
+                                                }
+                                            }
+                                        } else {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                iconSlot()
+                                                Spacer(Modifier.width(7.dp))
+                                                codeSlot(Modifier.weight(1f))
+                                                Spacer(Modifier.width(6.dp))
+                                                primarySlot()
+                                                menuSlot()
                                             }
                                         }
                                         Spacer(Modifier.height(2.dp))
@@ -1647,7 +1804,7 @@ private fun HistorySearchBar(
                 if (query.isNotEmpty()) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)  // 触摸目标 ≥ 48dp（P1-7）
                             .clip(CircleShape)
                             .clickable(
                                 interactionSource = remember { MutableInteractionSource() },
@@ -1702,7 +1859,7 @@ private fun HistorySearchBar(
                     modifier = Modifier
                         .align(Alignment.CenterStart)
                         .fillMaxWidth(1f / 3f)
-                        .heightIn(min = 40.dp)
+                        .heightIn(min = 48.dp)  // 触摸目标 ≥ 48dp（P1-7）
                         .graphicsLayer { translationX = indicatorFraction * (trackWidthPx / 3f) }
                         .clip(RoundedCornerShape(10.dp))
                         .background(MaterialTheme.colorScheme.primaryContainer)
@@ -1723,7 +1880,7 @@ private fun HistorySearchBar(
                         Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 40.dp)
+                                .heightIn(min = 48.dp)  // 触摸目标 ≥ 48dp（P1-7）
                                 .clip(RoundedCornerShape(10.dp))
                                 .selectable(
                                     selected = selected,
@@ -1911,24 +2068,42 @@ private fun MenuActionItem(
 /** 疑似待确认分节标题：与「今天 / 昨天 / 更早」同级，取代旧版大色块分组 */
 @Composable
 private fun UncertainSectionHeader(count: Int) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = "疑似待确认 · $count",
-            fontSize = 13.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
-        Spacer(Modifier.weight(1f))
-        Text(
-            text = "点「确认」核对后加入待取",
-            fontSize = 11.sp,
-            color = pickupColors().inkTertiary
-        )
+    val largeFont = LocalDensity.current.fontScale > 1.15f
+    val hintColor = pickupColors().inkTertiary
+    val modifier = Modifier
+        .fillMaxWidth()
+        .padding(start = 6.dp, end = 6.dp, top = 4.dp, bottom = 2.dp)
+    if (largeFont) {
+        // 大字体下标题与提示分两行，避免互相挤压/截断（P1-3）
+        Column(modifier) {
+            Text(
+                text = "疑似待确认 · $count",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "点「确认」核对后加入待取",
+                fontSize = 11.sp,
+                color = hintColor
+            )
+        }
+    } else {
+        Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = "疑似待确认 · $count",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.weight(1f))
+            Text(
+                text = "点「确认」核对后加入待取",
+                fontSize = 11.sp,
+                color = hintColor
+            )
+        }
     }
 }
 
@@ -1963,8 +2138,19 @@ private fun UncertainDialog(
     val reason = if (unknownStation) "未识别到驿站，请核对" else "置信度较低，请核对"
     val deadlineDisplay = TimeText.deadline(item.deadline, now)
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
-            Column(Modifier.padding(22.dp)) {
+        // 与 UiDialog 一致：限制最大高度并支持纵向滚动，2.0× 大字体 / 小屏下底部按钮仍可达（P1-4）
+        Surface(
+            shape = RoundedCornerShape(24.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 620.dp)
+        ) {
+            Column(
+                Modifier
+                    .padding(22.dp)
+                    .verticalScroll(rememberScrollState())
+            ) {
                 // 标题行：图标 + 标题 + 关闭按钮垂直居中，关闭按钮带浅灰圆底
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
@@ -2058,7 +2244,7 @@ private fun UncertainDialog(
                         border = BorderStroke(1.dp, colors.mutedBorder),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 46.dp)
+                            .heightIn(min = 48.dp)  // 触摸目标 ≥ 48dp（P1-7）
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
                             Text("忽略", fontSize = 15.sp, color = inkSecondary)
@@ -2071,7 +2257,7 @@ private fun UncertainDialog(
                         border = BorderStroke(1.dp, accent.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 46.dp)
+                            .heightIn(min = 48.dp)  // 触摸目标 ≥ 48dp（P1-7）
                     ) {
                         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 10.dp)) {
                             Text("修改", fontSize = 15.sp, color = accent, fontWeight = FontWeight.Medium)

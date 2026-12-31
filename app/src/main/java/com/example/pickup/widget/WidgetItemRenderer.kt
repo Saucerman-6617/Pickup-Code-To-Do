@@ -29,8 +29,11 @@ import com.example.pickup.util.TimeText
  */
 internal object WidgetItemRenderer {
 
-    /** API 31+ 新路径单次下发的最大条目数，避免列表过长放大 Binder 事务 */
+    /** 两条小组件路径（API 31+ 集合 / API 26~30 Factory）共用的最大条目数，避免列表过长放大 Binder 事务（P2-5） */
     const val MAX_COLLECTION_ITEMS = 100
+
+    /** 两条路径统一使用的条目数上限计算（纯函数，便于单测） */
+    fun widgetItemLimit(total: Int): Int = total.coerceIn(0, MAX_COLLECTION_ITEMS)
 
     /** 读取当前应展示的条目并按主界面口径排序（已逾期 + 临期 + 日期分组拍平，疑似/已取排后） */
     fun loadItems(context: Context): List<PickupItem> {
@@ -39,7 +42,7 @@ internal object WidgetItemRenderer {
             if (WidgetConfig.showUncertain(context)) add(PickupItem.STATUS_UNCERTAIN)
             if (WidgetConfig.showTaken(context)) add(PickupItem.STATUS_TAKEN)
         }.toIntArray()
-        return runCatching {
+        return try {
             val all = PickupDatabase.get(context).pickupDao().listSync(statuses)
             // 与主界面完全共用同一分节排序口径，拍平后顺序一致；
             // 疑似条目排在待取之后（对应主界面底部「疑似」分组），已取条目按接收时间倒序排最后。
@@ -49,7 +52,11 @@ internal object WidgetItemRenderer {
             orderPendingFlat(pending, now) +
                 uncertain.sortedByDescending { it.receivedAt } +
                 taken.sortedByDescending { it.receivedAt }
-        }.getOrDefault(emptyList())
+        } catch (e: Exception) {
+            // 数据库异常时记录日志，便于区分「无数据」与「加载失败」（P2-5）
+            android.util.Log.w("WidgetItemRenderer", "loadItems failed", e)
+            emptyList()
+        }
     }
 
     /** 条目类型：0=待取 1=逾期 2=疑似 3=已取；决定使用哪套 XML */
@@ -95,7 +102,7 @@ internal object WidgetItemRenderer {
         val builder = RemoteViews.RemoteCollectionItems.Builder()
             .setViewTypeCount(4)
             .setHasStableIds(true)
-        items.take(MAX_COLLECTION_ITEMS).forEach { item ->
+        items.take(widgetItemLimit(items.size)).forEach { item ->
             val views = buildItemView(context, item, style)
             when (item.status) {
                 PickupItem.STATUS_PENDING -> views.setOnClickPendingIntent(

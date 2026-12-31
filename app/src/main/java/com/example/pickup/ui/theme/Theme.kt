@@ -53,6 +53,10 @@ private val DarkOrangeSoft = Color(0xFF3A2510)
 private val DarkBrandBlue = Color(0xFF5AA0FF)
 // 深色模式主按钮使用深色文字，保证 #5AA0FF 上的文字对比度达标
 private val DarkOnPrimary = Color(0xFF0A2342)
+// 深色错误文字提亮到 #FF8A80：在 #181B22 上 7.55:1、在 #1F232B 上 6.90:1（原 #C62828 仅 3.06/2.80）
+private val DarkDangerRed = Color(0xFFFF8A80)
+// 浅红错误底色上的深色文字：在 #FF8A80 上 7.46:1
+private val DarkOnError = Color(0xFF3B0A0A)
 
 // ============================================================
 // Material3 ColorScheme 定义
@@ -96,7 +100,8 @@ private val PickupDarkColorScheme = darkColorScheme(
     surfaceVariant = DarkBlueSoft,
     onSurfaceVariant = DarkInkSecondary,
     outline = DarkLineGray,
-    error = DangerRed,
+    error = DarkDangerRed,
+    onError = DarkOnError,
     surfaceContainerLowest = Color(0xFF14171D),
     surfaceContainerLow = Color(0xFF1B1F27),
     surfaceContainer = Color(0xFF1F232B),
@@ -114,6 +119,11 @@ data class PickupExtraColors(
     val inkTertiary: Color,
     val orangeSoft: Color,
     val brandOrange: Color = BrandOrange,
+    /**
+     * 橙色文字专用色（P1-6）：原 brandOrange #FA7806 在浅色橙底/页底仅 2.48/2.53:1，不满足 4.5:1。
+     * 浅色 #A84507：橙底 5.46:1、页底 5.57:1；深色 #FF9A5C：深橙底 6.91:1、深页底 9.09:1。
+     */
+    val orangeText: Color,
     /** 普通（未逾期）卡片：渐变底色起点/终点、描边色、分隔线色 */
     val cardBgStart: Color,
     val cardBgEnd: Color,
@@ -156,6 +166,7 @@ data class PickupExtraColors(
 private val LightExtraColors = PickupExtraColors(
     inkTertiary = InkTertiary,
     orangeSoft = OrangeSoft,
+    orangeText = Color(0xFFA84507),
     cardBgStart = Color(0xFFFFFFFF),
     cardBgEnd = Color(0xFFF3F8FF),
     cardBorder = Color(0xFFDDE9FB),
@@ -191,6 +202,7 @@ private val LightExtraColors = PickupExtraColors(
 private val DarkExtraColors = PickupExtraColors(
     inkTertiary = DarkInkTertiary,
     orangeSoft = DarkOrangeSoft,
+    orangeText = Color(0xFFFF9A5C),
     cardBgStart = Color(0xFF181B22),
     cardBgEnd = Color(0xFF1A2230),
     cardBorder = Color(0xFF2A3547),
@@ -219,6 +231,12 @@ private val DarkExtraColors = PickupExtraColors(
     mutedBorder = Color(0xFF4A505C),
     codeBlue = Color(0xFF8CC3FF)
 )
+
+// 供纯 JVM 单元测试校验对比度（P1-6），不参与业务逻辑
+internal val lightExtraColorsForTest: PickupExtraColors get() = LightExtraColors
+internal val darkExtraColorsForTest: PickupExtraColors get() = DarkExtraColors
+internal val lightColorSchemeForTest get() = PickupLightColorScheme
+internal val darkColorSchemeForTest get() = PickupDarkColorScheme
 
 private val LocalPickupExtraColors = staticCompositionLocalOf { LightExtraColors }
 

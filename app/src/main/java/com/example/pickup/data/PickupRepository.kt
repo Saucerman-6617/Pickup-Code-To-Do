@@ -20,8 +20,11 @@ object PickupRepository {
 
     private val DAY = DateTimeFormatter.ofPattern("yyyyMMdd", Locale.CHINA)
 
-    /** 跨天同码兜底合并窗口：最近 2 天（配合当天窗口共约 72 小时） */
-    private const val CROSS_DAY_FALLBACK_MS = 2L * 24 * 60 * 60 * 1000
+    /** 跨天同码兜底合并窗口：滚动 72 小时（从通知时间向前回溯，不再按日历零点截断） */
+    private const val ROLLING_FALLBACK_MS = 72L * 60 * 60 * 1000
+
+    /** 兜底窗口起点：通知时间向前滚动 72 小时（纯函数，便于单测边界） */
+    internal fun fallbackFromFor(at: Long): Long = at - ROLLING_FALLBACK_MS
 
     /** 手动录入来源标记：手动录入没有解析截止的能力，合并不允许清空已解析出的截止时间 */
     const val SOURCE_MANUAL = "manual"
@@ -74,7 +77,7 @@ object PickupRepository {
                 item = item,
                 from = from,
                 to = to,
-                fallbackFrom = from - CROSS_DAY_FALLBACK_MS,
+                fallbackFrom = fallbackFromFor(text.postTime),
                 reminder = parsed.isReminder
             ) { existing ->
                 mergeIfRicher(existing, parsed, text, zone)
@@ -135,13 +138,23 @@ object PickupRepository {
         zone: ZoneId = ZoneId.systemDefault(),
         promoteToPending: Boolean = true
     ): PickupItem? {
-        // —— 合并后的值 ——
-        val newCourier = courier?.takeIf { it.isNotBlank() } ?: existing.courier     // null 不覆盖
-        val newTail = tail?.takeIf { it.isNotBlank() } ?: existing.trackingTail       // null 不覆盖
+        // —— 合并后的值（用户手动编辑过的字段受保护，不被通知值覆盖，含显式清空为 null） ——
+        val newCourier = if (existing.hasEdited(PickupItem.EDIT_COURIER)) {
+            existing.courier
+        } else {
+            courier?.takeIf { it.isNotBlank() } ?: existing.courier     // null 不覆盖
+        }
+        val newTail = if (existing.hasEdited(PickupItem.EDIT_TAIL)) {
+            existing.trackingTail
+        } else {
+            tail?.takeIf { it.isNotBlank() } ?: existing.trackingTail       // null 不覆盖
+        }
+        val newCode = if (existing.hasEdited(PickupItem.EDIT_CODE)) existing.code else code
 
         // cabinet：新值非空且非 generic 才保留；新值没提供且旧值是 generic → 清掉
         val newCabinetUseful = cabinet?.takeIf { it.isNotBlank() && !PickupMergePolicy.isGenericStation(it) }
         val finalCabinet = when {
+            existing.hasEdited(PickupItem.EDIT_CABINET) -> existing.cabinet
             newCabinetUseful != null -> newCabinetUseful      // 新值有用 → 覆盖
             existing.cabinet != null && !PickupMergePolicy.isGenericStation(existing.cabinet) -> existing.cabinet  // 旧值有用 → 保留
             else -> null                                      // 都没用 → null
@@ -154,6 +167,7 @@ object PickupRepository {
             !PickupMergePolicy.isGenericStation(station)
         val newStationAddr = PickupMergePolicy.hasAddressDetail(station)
         val shouldUpdateStation = when {
+            existing.hasEdited(PickupItem.EDIT_STATION) -> false
             !newStationNonGeneric -> false                                          // 新值 generic 或 UNKNOWN
             oldStationGeneric -> true                                              // 旧值 generic → 新值非 generic 覆盖
             newStationAddr && !oldStationAddr -> true                               // 新值有地址细节、旧值没有
@@ -166,6 +180,7 @@ object PickupRepository {
         // 新值为 null 时，仅当新来源置信度严格更高（更权威的干净消息，如脏推送后的短信）才清掉旧值，
         // 避免后到的低信息推送/提醒把有效截止时间清空。
         val newDeadline = when {
+            existing.hasEdited(PickupItem.EDIT_DEADLINE) -> existing.deadline  // 手动设过/清空过，合并不得改回
             deadline != null -> if (existing.deadline == null || deadline > existing.deadline) deadline else existing.deadline
             existing.deadline == null -> null
             // 手动录入没有解析截止的能力，不能借 confidence=1f 清掉通知解析出的截止
@@ -175,6 +190,7 @@ object PickupRepository {
 
         // 软提示：硬截止存在时不保留；否则新值优先，其次沿用旧值
         val newPickupHint = when {
+            existing.hasEdited(PickupItem.EDIT_DEADLINE) -> existing.pickupHint
             newDeadline != null -> null
             pickupHint != null -> pickupHint
             else -> existing.pickupHint
@@ -215,8 +231,8 @@ object PickupRepository {
         }
 
         return existing.copy(
-            code = code,
-            codeNorm = normalizedCode(code),
+            code = newCode,
+            codeNorm = normalizedCode(newCode),
             station = newStation,
             cabinet = finalCabinet,
             trackingTail = newTail,
@@ -224,7 +240,7 @@ object PickupRepository {
             sourcePkg = sourcePkg.ifBlank { existing.sourcePkg },
             status = promotedStatus,
             confidence = maxOf(existing.confidence, confidence),
-            dedupeKey = dedupeKey(code, newStation, newTail, existing.receivedAt, zone),
+            dedupeKey = dedupeKey(newCode, newStation, newTail, existing.receivedAt, zone),
             rawHash = rawHash,
             deadline = newDeadline,
             pickupHint = newPickupHint
@@ -310,7 +326,7 @@ object PickupRepository {
                 item = item,
                 from = from,
                 to = to,
-                fallbackFrom = from - CROSS_DAY_FALLBACK_MS,
+                fallbackFrom = fallbackFromFor(now),
                 reminder = false
             ) { existing ->
                 if (existing.status == PickupItem.STATUS_TAKEN ||
@@ -388,9 +404,14 @@ object PickupRepository {
         return changed
     }
 
-    suspend fun confirmUncertain(context: Context, id: Long) {
-        dao(context).setStatus(id, PickupItem.STATUS_PENDING)
-        WidgetRefresher.refresh(context)
+    /**
+     * 确认疑似条目加入待取：仅当当前状态仍为 STATUS_UNCERTAIN 时生效。
+     * 返回 false 表示条目已被取/归档/删除或状态已变化，未做任何修改（防止已取/归档条目被复活）。
+     */
+    suspend fun confirmUncertain(context: Context, id: Long): Boolean {
+        val changed = dao(context).confirmUncertainIfUncertain(id) > 0
+        if (changed) WidgetRefresher.refresh(context)
+        return changed
     }
 
     suspend fun archive(context: Context, id: Long) {
@@ -408,22 +429,36 @@ object PickupRepository {
      * 编辑疑似条目后需要回读真实数据重新展示确认弹窗，因此返回值可能为 null（记录已被合并删除）。
      */
     suspend fun update(context: Context, item: PickupItem): PickupItem? {
+        val dao = dao(context)
+        val current = dao.findById(item.id)
         // UI 编辑后 code/station/tail 可能变了，重算 codeNorm/dedupeKey 避免键与字段失配
         val normalizedStation = item.station.trim().ifBlank { PickupParser.UNKNOWN_STATION }
         val trimmedCode = item.code.trim()
+        // 记录本次实际改动的字段（含显式清空），后续通知合并时保护手工值（P1-1）
+        val editedMask = if (current != null) {
+            PickupMergePolicy.computeEditedMask(
+                current,
+                item.copy(code = trimmedCode, station = normalizedStation)
+            )
+        } else {
+            item.editedMask
+        }
         val updated = item.copy(
             code = trimmedCode,
             codeNorm = normalizedCode(trimmedCode),
             station = normalizedStation,
+            // iconId 有专用写入路径 setIcon；编辑保存不得用旧快照覆盖编辑期间并发更新的图标（P2-4）
+            iconId = current?.iconId ?: item.iconId,
+            editedMask = editedMask,
             // 有硬截止时一律清空软提示，保证 deadline / pickupHint 互斥
             pickupHint = if (item.deadline != null) null else item.pickupHint,
             dedupeKey = dedupeKey(trimmedCode, normalizedStation, item.trackingTail, item.receivedAt)
         )
         // updateMergingConflict 在事务内处理与既有记录 dedupeKey 相同的情况（合并而非直接删除），
         // 避免唯一键冲突崩溃与历史状态丢失
-        val finalId = dao(context).updateMergingConflict(updated)
+        val finalId = dao.updateMergingConflict(updated)
         WidgetRefresher.refresh(context)
-        return dao(context).findById(finalId)
+        return dao.findById(finalId)
     }
 
     suspend fun delete(context: Context, id: Long) {
@@ -460,6 +495,8 @@ object PickupRepository {
     }
 
     suspend fun clearAll(context: Context) {
+        // 记录清空水位线：清空前已发布的通知（通知栏补偿 / 重放）不得把刚清空的条目重新导入（P2-6）
+        TombstoneStore.markClearedAll(context, System.currentTimeMillis())
         dao(context).clearAll()
         WidgetRefresher.refresh(context)
     }

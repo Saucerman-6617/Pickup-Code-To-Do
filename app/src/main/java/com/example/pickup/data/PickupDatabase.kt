@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [PickupItem::class], version = 8, exportSchema = true)
+@Database(entities = [PickupItem::class], version = 9, exportSchema = true)
 abstract class PickupDatabase : RoomDatabase() {
 
     abstract fun pickupDao(): PickupDao
@@ -139,6 +139,23 @@ abstract class PickupDatabase : RoomDatabase() {
             }
         }
 
+        /**
+         * v8 → v9：
+         * 1) 新增 editedMask 列（用户手动编辑字段位掩码，默认 0），合并时保护手工值；
+         * 2) 回填历史归档行缺失的 archivedAt（P2-3）：原 MIGRATION_6_7 只回填了 takenAt，
+         *    导致 status=2 且 archivedAt IS NULL 的旧归档永远不会被自动清理；
+         *    优先取 takenAt，缺失时退化为 receivedAt。
+         */
+        private val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE pickup_items ADD COLUMN editedMask INTEGER NOT NULL DEFAULT 0")
+                db.execSQL(
+                    "UPDATE pickup_items SET archivedAt = COALESCE(takenAt, receivedAt) " +
+                        "WHERE status = 2 AND archivedAt IS NULL"
+                )
+            }
+        }
+
         fun get(context: Context): PickupDatabase =
             instance ?: synchronized(this) {
                 instance ?: Room.databaseBuilder(
@@ -148,10 +165,12 @@ abstract class PickupDatabase : RoomDatabase() {
                 )
                     .addMigrations(
                         MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4,
-                        MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8
+                        MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7, MIGRATION_7_8,
+                        MIGRATION_8_9
                     )
                     // 不再静默 destructive migration：schema 不匹配时抛 IllegalStateException，
-                    // 用户在设置页手动清空数据后可正常使用，避免升级时悄无声息丢数据。
+                    // 避免升级时悄无声息丢数据。注意：数据库打不开时设置页的计数/清空同样依赖打开数据库，
+                    // 无法作为迁移失败的恢复入口，需通过系统「清除应用数据」恢复。
                     .build().also { instance = it }
             }
     }

@@ -25,12 +25,18 @@ object SourceFilter {
         .replace(WHITESPACE, " ")
         .trim()
 
-    // 负面词：只拦明显非取件场景；"支付/保管费/登录/优惠"过宽，由上游解析器再细分
+    // 硬负面词：只拦明显非取件场景；"支付/保管费/登录/优惠"过宽，由上游解析器再细分
     // 注意：已送达 从纯负面词中移除 —— 菜鸟驿站"包裹已送达请取"是正常取件通知，
-    // 真正表示用户已签收的场景由下方 DELIVERED_AND_SIGNED 组合判定拦截
+    // 真正表示用户已签收的场景由下方 SIGNED / DELIVERED_AND_SIGNED 组合判定拦截
     private val NEGATIVE = Regex(
         "验证码|动态密码|一次性密码|OTP|\\bpayment\\b|密码重置|改密|修改密码|" +
-            "快递已签收|签收成功|派送中|运输中|已发货|订单已发货|交易完成",
+            "派送中|运输中|已发货|订单已发货|交易完成",
+        RegexOption.IGNORE_CASE
+    )
+
+    // 签收类负面词：正常情况下拦截；若文本是「如/若已签收请忽略」催取模板则豁免（P2-2）
+    private val SIGNED = Regex(
+        "快递已签收|签收成功",
         RegexOption.IGNORE_CASE
     )
 
@@ -73,11 +79,15 @@ object SourceFilter {
     fun isPickupCandidate(t: NotificationText): Boolean {
         val s = lightNormalize(t.merged)
         if (s.length > MAX_RAW_LENGTH) return false
-        // ① 纯负面词：验证码、支付、已签收等明显非取件场景
+        // ① 硬负面词：验证码、支付、派送中等明显非取件场景（催取模板不豁免这些）
         if (NEGATIVE.containsMatchIn(s)) return false
-        // ② 组合负面判定：仅"已送达"不算负面，同时命中签收/妥投才算真已完成
-        //    但如果命中「若已/如已 XX 请忽略」催取模板语，视为未完成，放行
-        if (DELIVERED_AND_SIGNED.containsMatchIn(s) && !TEMPLATE_EXCLUSION.containsMatchIn(s)) return false
+        // ② 签收类负面判定：仅"已送达"不算负面，同时命中签收/妥投才算真已完成；
+        //    但如果命中「若已/如已 XX 请忽略」催取模板语，视为未完成，豁免签收类拦截（含「快递已签收」）
+        val reminderTemplate = TEMPLATE_EXCLUSION.containsMatchIn(s)
+        if (!reminderTemplate) {
+            if (SIGNED.containsMatchIn(s)) return false
+            if (DELIVERED_AND_SIGNED.containsMatchIn(s)) return false
+        }
         // ③ 正面词：必须命中取件相关关键词
         if (!POSITIVE.containsMatchIn(s)) return false
         // ④ 取件码信号：必须有码或码相关格式

@@ -26,8 +26,12 @@ data class NotificationText(
     companion object
 }
 
+/** 分组摘要通知（FLAG_GROUP_SUMMARY）只含折叠预览，跳过避免与子通知重复解析/误解析（P2-2） */
+internal fun isGroupSummary(flags: Int): Boolean = (flags and Notification.FLAG_GROUP_SUMMARY) != 0
+
 fun NotificationText.Companion.from(sbn: StatusBarNotification): NotificationText? {
     val n = sbn.notification ?: return null
+    if (isGroupSummary(n.flags)) return null
     val e = n.extras ?: return null
     val title = e.getCharSequence(Notification.EXTRA_TITLE)?.toString().orEmpty()
 

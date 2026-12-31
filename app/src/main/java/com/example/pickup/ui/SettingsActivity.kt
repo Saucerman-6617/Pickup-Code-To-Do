@@ -330,6 +330,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             title = "自动清理归档数据",
             options = listOf(30 to "30天", 90 to "90天", 0 to "永不自动清理"),
             selected = purgeDays,
+            description = "超过期限的已归档记录会被永久删除且不可恢复；仅影响归档，不影响待取与已取记录。",
             onDismiss = { showPurgeDialog = false },
             onSelect = {
                 purgeDays = it
@@ -344,7 +345,7 @@ private fun SettingsScreen(onBack: () -> Unit) {
             Text("清空取件记录", fontSize = 19.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurface)
             Spacer(Modifier.height(10.dp))
             Text(
-                "将删除全部 $clearItemCount 条取件记录（含待取、已取、已归档），自定义解析规则与设置不受影响，操作不可撤销。",
+                "将删除全部 $clearItemCount 条取件记录（含待取、疑似待确认、已取、已归档），自定义解析规则与设置不受影响，操作不可撤销。",
                 fontSize = 14.sp,
                 color = pickupColors().inkTertiary,
                 lineHeight = 21.sp

@@ -171,23 +171,33 @@ private fun RuleManageScreen(onBack: () -> Unit) {
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(rule.name, fontSize = 16.sp, color = ink, modifier = Modifier.weight(1f))
-                            Icon(
-                                Icons.Filled.Edit,
-                                contentDescription = "编辑",
-                                tint = brandBlue,
+                            // 图标保持 21dp 视觉大小，点击容器扩大到 48dp（P1-7）
+                            Box(
                                 modifier = Modifier
-                                    .size(21.dp)
-                                    .clickable { vm.openEdit(rule) }
-                            )
-                            Spacer(Modifier.width(18.dp))
-                            Icon(
-                                Icons.Filled.Delete,
-                                contentDescription = "删除",
-                                tint = brandBlue,
+                                    .size(48.dp)
+                                    .clickable { vm.openEdit(rule) },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.Edit,
+                                    contentDescription = "编辑",
+                                    tint = brandBlue,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                            Box(
                                 modifier = Modifier
-                                    .size(21.dp)
-                                    .clickable { deleting = rule }
-                            )
+                                    .size(48.dp)
+                                    .clickable { deleting = rule },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Filled.Delete,
+                                    contentDescription = "删除",
+                                    tint = brandBlue,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
                         if (index != rules.lastIndex) HorizontalDivider(color = lineGray)
                     }

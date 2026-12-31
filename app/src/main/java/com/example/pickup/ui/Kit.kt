@@ -180,7 +180,8 @@ fun DangerButton(
             .heightIn(min = 50.dp)
     ) {
         Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(vertical = 12.dp)) {
-            Text(text, color = Color.White, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            // 使用 onError：浅色错误底上为白字，深色提亮后的错误底上为深字，均满足 4.5:1（P1-6）
+            Text(text, color = MaterialTheme.colorScheme.onError, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         }
     }
 }
@@ -608,12 +609,16 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
             onDispose { }
         }
     }
+    // 弹窗首次组合时主动刷新一次监听状态，避免 Activity 已 RESUMED 时拿到陈旧状态（P2-10）
+    LaunchedEffect(Unit) { ListenerHealth.refresh(context) }
     val enabled = remember(refreshTick) { ListenerHealth.isEnabled(context) }
     val settings = remember(refreshTick) { AppSettings.get(context) }
     val battery = remember(refreshTick) { ListenerHealth.isBatteryUnrestricted(context) }
     val autoStart = remember(refreshTick) { ListenerHealth.checkAutoStart(context) }
     val listenerState by ListenerHealth.state.collectAsStateWithLifecycle()
-    val waitingConnect = remember(refreshTick, listenerState) { ListenerHealth.isWaitingForConnect(context) }
+    // 未授权时监听绑定必然未生效：强制显示「未开启」，避免与「已连接」同时出现的矛盾状态
+    val effectiveState = if (!enabled) ListenerHealth.ListenerState.NotGranted else listenerState
+    val waitingConnect = remember(refreshTick, effectiveState) { ListenerHealth.isWaitingForConnect(context) }
     UiDialog(onDismiss = onDismiss) {
         val ink = MaterialTheme.colorScheme.onSurface
         val inkSecondary = MaterialTheme.colorScheme.onSurfaceVariant
@@ -628,7 +633,11 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
                 Spacer(Modifier.height(4.dp))
                 Text("以下状态均在本机检测，不会上传", fontSize = 12.sp, color = inkTertiary)
             }
-            androidx.compose.material3.IconButton(onClick = { refreshTick++ }) {
+            androidx.compose.material3.IconButton(onClick = {
+                // 刷新按钮同时刷新监听绑定状态与其余检测项（P2-10）
+                ListenerHealth.refresh(context)
+                refreshTick++
+            }) {
                 Icon(
                     painter = painterResource(R.drawable.ic_refresh),
                     contentDescription = "刷新",
@@ -640,7 +649,7 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         Spacer(Modifier.height(10.dp))
         StatusRow("通知使用权", if (enabled) "已开启" else "未开启", if (enabled) StatusPos.POS else StatusPos.NEG, "去设置") { ListenerHealth.openSettings(context) }
         // 监听绑定三态：已连接 / 断开或等待连接（可重新绑定）/ 未授权
-        val bindText = when (val s = listenerState) {
+        val bindText = when (val s = effectiveState) {
             is ListenerHealth.ListenerState.Connected -> "已连接"
             is ListenerHealth.ListenerState.NotGranted -> "未开启"
             is ListenerHealth.ListenerState.Disconnected -> when {
@@ -649,21 +658,22 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
                 else -> "已断开（最近连接 ${TimeText.relative(s.lastConnectedAt)}）"
             }
         }
-        val bindPos = when (val s = listenerState) {
+        val bindPos = when (val s = effectiveState) {
             is ListenerHealth.ListenerState.Connected -> StatusPos.POS
             is ListenerHealth.ListenerState.NotGranted -> StatusPos.NEG
             is ListenerHealth.ListenerState.Disconnected ->
                 if (waitingConnect) StatusPos.NEUTRAL else StatusPos.NEG
         }
-        val bindActionLabel = when (listenerState) {
+        val bindActionLabel = when (effectiveState) {
             is ListenerHealth.ListenerState.Disconnected -> "重新绑定"
             is ListenerHealth.ListenerState.NotGranted -> "去设置"
             else -> null
         }
-        val bindAction: (() -> Unit)? = when (listenerState) {
+        val bindAction: (() -> Unit)? = when (effectiveState) {
             is ListenerHealth.ListenerState.Disconnected -> {
                 {
                     ListenerHealth.manualRebind(context)
+                    ListenerHealth.refresh(context)
                     refreshTick++
                 }
             }
@@ -674,12 +684,17 @@ fun ListenerStatusDialog(onDismiss: () -> Unit) {
         }
         StatusRow("监听绑定", bindText, bindPos, bindActionLabel, bindAction)
         StatusRow("电池策略", if (battery) "无限制" else "可能受系统限制", if (battery) StatusPos.POS else StatusPos.NEG, "去设置") {
-            runCatching {
+            // 改用无需特殊权限的系统电池优化列表（P1-8）：
+            // 原 ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 需要声明 REQUEST_IGNORE_BATTERY_OPTIMIZATIONS，
+            // 未声明时 startActivity 抛 SecurityException 被 runCatching 静默吞掉，点击无任何反馈。
+            val opened = runCatching {
                 context.startActivity(
-                    android.content.Intent(android.provider.Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                        .setData(android.net.Uri.parse("package:${context.packageName}"))
+                    android.content.Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
                         .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                 )
+            }.isSuccess
+            if (!opened) {
+                context.toast("无法打开电池优化设置，请手动前往系统设置")
             }
         }
         StatusRow(
@@ -713,7 +728,8 @@ fun ChoiceDialog(
     options: List<Pair<Int, String>>,
     selected: Int,
     onDismiss: () -> Unit,
-    onSelect: (Int) -> Unit
+    onSelect: (Int) -> Unit,
+    description: String? = null
 ) {
     val brandBlue = MaterialTheme.colorScheme.primary
     val ink = MaterialTheme.colorScheme.onSurface
@@ -721,6 +737,10 @@ fun ChoiceDialog(
     val lineGray = MaterialTheme.colorScheme.outline
     UiDialog(onDismiss = onDismiss) {
         Text(title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = ink)
+        if (!description.isNullOrBlank()) {
+            Spacer(Modifier.height(6.dp))
+            Text(description, fontSize = 12.sp, color = inkTertiary, lineHeight = 19.sp)
+        }
         Spacer(Modifier.height(10.dp))
         options.forEach { (value, label) ->
             Row(

@@ -35,7 +35,8 @@ class PickupViewsFactory(
         items = WidgetItemRenderer.loadItems(context)
     }
 
-    override fun getCount(): Int = items.size
+    // 与 API 31+ 集合路径统一上限（P2-5）
+    override fun getCount(): Int = WidgetItemRenderer.widgetItemLimit(items.size)
 
     override fun getItemId(position: Int): Long = items[position].id
 
